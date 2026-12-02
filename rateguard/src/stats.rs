@@ -14,10 +14,11 @@ use rateguard_proto::auth::GossipAuth;
 #[derive(Debug, Clone, Default)]
 #[non_exhaustive]
 pub struct Stats {
-    /// Requests admitted. In a dry run, every request but those counted in
-    /// `denied`.
+    /// Units admitted. A [`Guard::check`](crate::Guard::check) is one unit;
+    /// [`Guard::check_n`](crate::Guard::check_n) counts its cost. In a dry
+    /// run, every unit but those counted in `denied`.
     pub admitted: u64,
-    /// Requests denied; in a dry run, those that would have been.
+    /// Units denied; in a dry run, those that would have been.
     pub denied: u64,
     /// Checks on keys that found no place of their own in the key table and
     /// shared one allowance at the cold rate: if this grows, raise

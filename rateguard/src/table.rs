@@ -29,9 +29,11 @@ const BUSY: u64 = u64::MAX;
 pub(crate) struct Slot {
     key: AtomicU64,
     pub gcra: AtomicGcra,
-    /// Attempts in the low half, denials in the high: under 2³² of either
-    /// in one tick, as six million a second on one key, the most a node
-    /// handles, makes 300,000 in 50 ms.
+    /// Units of cost in the low half, denied units in the high. A check is
+    /// one unit. Under 2³² of either in one tick: six million checks a
+    /// second on one key, the most a node handles, makes 300,000 in 50 ms.
+    /// A cost larger than 1 saturates its half instead of spilling into
+    /// the other.
     counts: AtomicU64,
     /// The hash of the key's class, 0 for the default; set by whoever takes
     /// the slot for the key, just after taking it.
@@ -57,20 +59,79 @@ impl Slot {
         }
     }
 
-    /// One more request, admitted or not; `Release` to publish what the
+    /// One more unit, admitted or not; `Release` to publish what the
     /// caller wrote to the slot before, such as its class.
     pub fn count_attempt(&self, ordering: Ordering) {
         self.counts.fetch_add(ATTEMPT, ordering);
     }
 
-    /// One more denial, besides its attempt.
+    /// `n` units, admitted or not. One unit is a [`count_attempt`](Self::count_attempt).
+    /// Past 2³² − 1 pending units the low half saturates, so a large cost
+    /// cannot be counted as denials.
+    pub fn count_attempts(&self, n: u32, ordering: Ordering) {
+        if n == 1 {
+            self.count_attempt(ordering);
+            return;
+        }
+        let add = u64::from(n);
+        let mut seen = self.counts.load(Ordering::Relaxed);
+        loop {
+            let low = seen & (DENIAL - 1);
+            let next_low = low.saturating_add(add).min(DENIAL - 1);
+            let next = (seen & !(DENIAL - 1)) | next_low;
+            match self
+                .counts
+                .compare_exchange_weak(seen, next, ordering, Ordering::Relaxed)
+            {
+                Ok(_) => return,
+                Err(current) => seen = current,
+            }
+        }
+    }
+
+    /// One more denied unit, besides its attempt.
     pub fn count_denial(&self) {
         self.counts.fetch_add(DENIAL, Ordering::Relaxed);
     }
 
-    /// One more request the shadow would have denied, besides its attempt.
+    /// `n` denied units, besides the attempts. One is a
+    /// [`count_denial`](Self::count_denial). The high half saturates at
+    /// 2³² − 1.
+    pub fn count_denials(&self, n: u32) {
+        if n == 1 {
+            self.count_denial();
+            return;
+        }
+        let mut seen = self.counts.load(Ordering::Relaxed);
+        loop {
+            let high = seen >> 32;
+            let next_high = high.saturating_add(u64::from(n)).min(u64::from(u32::MAX));
+            let next = (next_high << 32) | (seen & (DENIAL - 1));
+            match self.counts.compare_exchange_weak(
+                seen,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return,
+                Err(current) => seen = current,
+            }
+        }
+    }
+
+    /// One more unit the shadow would have denied, besides its attempt.
     pub fn count_shadow_denial(&self) {
         self.shadow_denials.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// `n` units the shadow would have denied.
+    pub fn count_shadow_denials(&self, n: u32) {
+        if n == 1 {
+            self.count_shadow_denial();
+            return;
+        }
+        self.shadow_denials
+            .fetch_add(u64::from(n), Ordering::Relaxed);
     }
 
     /// Whether attempts or denials wait to be taken. Shadow denials come

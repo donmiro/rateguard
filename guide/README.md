@@ -2,9 +2,9 @@
 
 The [README](../README.md) gets one guard running. This is the rest.
 
-- [Using rateguard](usage.md): keys, classes of limits, limits per minute
-  and hour, a key's own limit, shadow limits, a dry run, axum, and every
-  option.
+- [Using rateguard](usage.md): keys, classes of limits, a cost per check,
+  limits per minute and hour, a key's own limit, shadow limits, a dry run,
+  axum, and every option.
 - [Observability](observability.md): `stats()`, one key's counters, and the
   metrics.
 - [How it works](how-it-works.md): the three layers, shares that follow

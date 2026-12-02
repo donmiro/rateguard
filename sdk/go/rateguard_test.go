@@ -140,6 +140,28 @@ func TestTheURLComesFromTheEnvironmentByDefault(t *testing.T) {
 	}
 }
 
+func TestCheckNSendsTheCost(t *testing.T) {
+	var got struct {
+		Key  string `json:"key"`
+		Cost uint32 `json:"cost"`
+	}
+	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&got)
+		_, _ = w.Write([]byte(`{"allowed":false,"retry_after_ms":0,"error":"above the burst"}`))
+	}))
+	t.Cleanup(f.Close)
+	d, err := New(Options{URL: f.URL}).CheckN(context.Background(), "tenant:42", 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Key != "tenant:42" || got.Cost != 30 {
+		t.Fatalf("sent %+v", got)
+	}
+	if d.Allowed || d.Error != "above the burst" {
+		t.Fatalf("got %+v", d)
+	}
+}
+
 func TestAPathInTheURLIsKept(t *testing.T) {
 	var path string
 	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

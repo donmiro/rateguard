@@ -82,6 +82,34 @@ async fn a_check_may_name_its_class() {
 }
 
 #[tokio::test]
+async fn a_cost_spends_units_and_an_impossible_one_is_denied_without_spending() {
+    let guard = guard();
+    let router = router(&guard, false);
+    assert_eq!(
+        check(&router, json!({"key": "k", "cost": 2})).await["allowed"],
+        true
+    );
+    let denied = check(&router, json!({"key": "k", "cost": 2})).await;
+    assert_eq!(denied["allowed"], false);
+    assert!(denied.get("error").is_none(), "{denied}");
+
+    let impossible = check(&router, json!({"key": "other", "cost": 4})).await;
+    assert_eq!(impossible["allowed"], false);
+    assert_eq!(impossible["retry_after_ms"], 0);
+    assert!(
+        impossible["error"].as_str().unwrap().contains("burst"),
+        "{impossible}"
+    );
+    let mut admitted = 0;
+    for _ in 0..5 {
+        if check(&router, json!({"key": "other"})).await["allowed"] == true {
+            admitted += 1;
+        }
+    }
+    assert_eq!(admitted, 3, "the refused cost took none of the burst of 3");
+}
+
+#[tokio::test]
 async fn a_malformed_check_is_a_bad_request() {
     let guard = guard();
     let router = router(&guard, false);

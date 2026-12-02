@@ -44,8 +44,10 @@ export class Client {
     this.#onError = onError === "allow";
   }
 
-  async check(key, { class: cls } = {}) {
-    const body = cls === undefined ? { key } : { key, class: cls };
+  async check(key, { class: cls, cost } = {}) {
+    const body = { key };
+    if (cls !== undefined) body.class = cls;
+    if (cost !== undefined) body.cost = cost;
     let response;
     try {
       response = await fetch(this.#url, {
@@ -78,11 +80,16 @@ export class Client {
     } catch (error) {
       return this.#failed(`not a decision from the sidecar: ${error.message}`);
     }
+    const error = typeof answer?.error === "string" ? answer.error : undefined;
     if (answer?.allowed === true) {
-      return { allowed: true, retryAfterMs: 0 };
+      return error === undefined
+        ? { allowed: true, retryAfterMs: 0 }
+        : { allowed: true, retryAfterMs: 0, error };
     }
     if (answer?.allowed === false && Number.isFinite(answer.retry_after_ms)) {
-      return { allowed: false, retryAfterMs: answer.retry_after_ms };
+      return error === undefined
+        ? { allowed: false, retryAfterMs: answer.retry_after_ms }
+        : { allowed: false, retryAfterMs: answer.retry_after_ms, error };
     }
     return this.#failed("not a decision from the sidecar");
   }

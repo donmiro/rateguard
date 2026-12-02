@@ -7,7 +7,7 @@
 //!
 //! | Method | Path | Body | Answer |
 //! |---|---|---|---|
-//! | POST | `/v1/check` | `{"key": "tenant:42", "class": "pro"}`, `class` optional | `200 {"allowed": true}` or `200 {"allowed": false, "retry_after_ms": 120}` |
+//! | POST | `/v1/check` | `{"key": "tenant:42", "class": "pro", "cost": 30}`, `class` and `cost` optional, `cost` defaults to 1 | `200 {"allowed": true}` or `200 {"allowed": false, "retry_after_ms": 120}`. A cost of 0 or above the burst is `200 {"allowed": false, "retry_after_ms": 0, "error": "..."}` and changes nothing |
 //! | GET | `/v1/stats` | | [`Guard::stats`] as JSON, `most_denied` named by `key` and `class` while the key is in [`DeniedKeys`] |
 //! | GET | `/healthz` | | `200` while the node runs, `503` once it has left or its task died |
 //! | GET | `/metrics` | | Prometheus metrics, when an exporter is given |
@@ -230,6 +230,13 @@ struct Check<'a> {
     key: Cow<'a, [u8]>,
     #[serde(borrow, default, with = "serde_bytes")]
     class: Option<Cow<'a, [u8]>>,
+    /// Units of the limit. Missing is 1, the same as a check with no cost.
+    #[serde(default = "one_cost")]
+    cost: u32,
+}
+
+fn one_cost() -> u32 {
+    1
 }
 
 async fn check(State(app): State<App>, body: Bytes) -> Response {
@@ -244,8 +251,26 @@ async fn check(State(app): State<App>, body: Bytes) -> Response {
     let class_name = check.class.as_deref().map(String::from_utf8_lossy);
     let class = class_name.as_deref().unwrap_or("");
     let checked = match &class_name {
-        Some(class) => app.guard.check_in_traced(class, &key),
-        None => app.guard.check_traced(&key),
+        Some(class) => app.guard.check_in_n_traced(class, &key, check.cost),
+        None => app.guard.check_n_traced(&key, check.cost),
+    };
+    let checked = match checked {
+        Ok(checked) => checked,
+        // 200, not 400: a client that cannot read the body treats any other
+        // status as the sidecar being down and, by default, allows the
+        // request. A cost that can never be admitted must be denied.
+        Err(error) => {
+            let body = json!({
+                "allowed": false,
+                "retry_after_ms": 0,
+                "error": error.to_string(),
+            });
+            return (
+                [(header::CONTENT_TYPE, "application/json")],
+                body.to_string(),
+            )
+                .into_response();
+        }
     };
     let json = [(header::CONTENT_TYPE, "application/json")];
     // A shadow's denial names the key as a real one does, for

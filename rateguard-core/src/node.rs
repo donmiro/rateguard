@@ -653,6 +653,17 @@ impl Node {
         self.check_in(key, self.limiter.config().limit, now)
     }
 
+    /// Like [`check`](Self::check), spending `cost` units. See
+    /// [`Limiter::check_n`](crate::limiter::Limiter::check_n).
+    ///
+    /// # Panics
+    ///
+    /// As [`check`](Self::check), and if `cost` is 0 or above the limit's
+    /// burst.
+    pub fn check_n(&mut self, key: u64, cost: u32, now: Nanos) -> Decision {
+        self.check_in_n(key, self.limiter.config().limit, cost, now)
+    }
+
     /// Like [`check`](Node::check), for a key with a limit of its own.
     ///
     /// # Panics
@@ -660,8 +671,19 @@ impl Node {
     /// As [`check`](Node::check), and if the limit is out of range, as for
     /// [`Limiter::check_in`].
     pub fn check_in(&mut self, key: u64, limit: Limit, now: Nanos) -> Decision {
+        self.check_in_n(key, limit, 1, now)
+    }
+
+    /// Like [`check_in`](Self::check_in), spending `cost` units.
+    ///
+    /// # Panics
+    ///
+    /// As [`check_in`](Self::check_in), and if `cost` is 0 or above
+    /// `limit`'s burst.
+    pub fn check_in_n(&mut self, key: u64, limit: Limit, cost: u32, now: Nanos) -> Decision {
         self.advance(now);
-        self.limiter.check_in(key, limit, now, self.share_size())
+        self.limiter
+            .check_in_n(key, limit, now, self.share_size(), cost)
     }
 
     /// Like [`check_in`](Node::check_in), with what the limit `shadow`,

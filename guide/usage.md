@@ -1,6 +1,6 @@
 # Using rateguard
 
-Everything past [getting started](https://github.com/donmiro/rateguard#getting-started): keys, classes of limits, limits per minute and hour, a key's own limit, shadow limits, a dry run, axum, and every option.
+Everything past [getting started](https://github.com/donmiro/rateguard#getting-started): keys, classes of limits, a cost per check, limits per minute and hour, a key's own limit, shadow limits, a dry run, axum, and every option.
 
 ## Keys
 
@@ -70,6 +70,25 @@ background task. Give every instance the same classes: while some have a
 class's new limit and others the old, the fleet admits no more than the
 higher of the two. A raised limit is never overshot; a lowered one holds
 once every instance has it (see [Accuracy](how-it-works.md#accuracy)).
+
+## A cost per check
+
+`check` spends one unit of the limit. `check_n` spends several, for a limit
+counted in tokens or bytes rather than requests:
+
+```rust
+match guard.check_n("tenant:42", 120)? {
+    rateguard::Decision::Allow => { /* serve */ }
+    rateguard::Decision::Deny { retry_after } => { /* 429 */ }
+}
+```
+
+The limit, the share and the counters are all in those units, and `check` is
+a cost of 1, so a limit counted in requests is unchanged. `check_in_n` is the
+same in a class. A cost of 0, or above the burst the key is held to, is an
+error and changes nothing: one call cannot take more than the burst, and a
+larger one could never be admitted. The sidecar takes `"cost"` on
+`/v1/check`, defaulting to 1.
 
 ## Limits per minute and per hour
 

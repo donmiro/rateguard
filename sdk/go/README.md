@@ -19,6 +19,10 @@ if !d.Allowed {
 	w.WriteHeader(http.StatusTooManyRequests)
 	return
 }
+
+// 120 tokens of the same limit. A cost of 0, or above the burst, is denied
+// with d.Error set; the sidecar counts nothing.
+d, err = limiter.CheckN(r.Context(), "tenant:42", 120)
 ```
 
 | Option | Default | Meaning |

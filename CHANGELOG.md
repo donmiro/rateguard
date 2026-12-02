@@ -7,6 +7,19 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `Guard::check_n`, `check_in_n` and the traced forms: a check spends `cost`
+  units of the limit, for tokens or bytes. `check` is a cost of 1. The
+  demand, the denial counters and a shadow count the same units; the key
+  slot stays 64 bytes. A cost of 0 or above the burst the key is held to
+  is `Error::ZeroCost` or `Error::CostAboveBurst` and changes nothing.
+- `rateguard-sidecar`: `POST /v1/check` takes `"cost"`, default 1. A cost
+  of 0 or above the burst is still `200`, with `"allowed": false`,
+  `"retry_after_ms": 0` and `"error"`, so a client that treats any other
+  status as an outage does not allow it.
+- The Python, Go and TypeScript clients pass `cost` through.
+
 ## [0.8.1] - 2026-11-18
 
 Breaking wire format. `rateguard`, `rateguard-core` and `rateguard-sidecar`

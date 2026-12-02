@@ -733,6 +733,18 @@ pub enum Error {
     /// A shadow for a class this node does not have: see
     /// [`Guard::set_shadow`](crate::Guard::set_shadow).
     UnknownClass(String),
+    /// A [`Guard::check_n`](crate::Guard::check_n) cost of 0, which is not
+    /// a request. Nothing was counted.
+    ZeroCost,
+    /// A [`Guard::check_n`](crate::Guard::check_n) cost above the most one
+    /// call can take, the burst the key is held to. Nothing was counted:
+    /// the call can never be admitted, so it is not a denial to retry.
+    CostAboveBurst {
+        /// The cost that was asked.
+        cost: u32,
+        /// The most one call can take.
+        burst: u32,
+    },
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -799,6 +811,11 @@ impl fmt::Display for Error {
             Error::UnsignedGossip => write!(
                 f,
                 "gossip is not signed: pass a secret to gossip_auth, or insecure_gossip(true)"
+            ),
+            Error::ZeroCost => write!(f, "a cost of 0 is not a request"),
+            Error::CostAboveBurst { cost, burst } => write!(
+                f,
+                "a cost of {cost} is above the burst of {burst}: one call cannot take more"
             ),
         }
     }

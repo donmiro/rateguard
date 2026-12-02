@@ -109,10 +109,15 @@ class Client:
         self._connections: weakref.WeakSet[_Held] = weakref.WeakSet()
         self._lock = threading.Lock()
 
-    def check(self, key: str, cls: str | None = None) -> Decision:
+    def check(self, key: str, cls: str | None = None, cost: int | None = None) -> Decision:
         """Admits or denies one request for ``key``, in the class ``cls`` or
-        the default one."""
-        body = {"key": key} if cls is None else {"key": key, "class": cls}
+        the default one. ``cost`` spends that many units of the limit;
+        left out, one."""
+        body: dict[str, object] = {"key": key}
+        if cls is not None:
+            body["class"] = cls
+        if cost is not None:
+            body["cost"] = cost
         payload = json.dumps(body).encode()
         # Once more on a fresh connection if the kept one turns out closed.
         for attempt in range(2):
@@ -144,9 +149,16 @@ class Client:
                 return self._failed(f"the sidecar answered {response.status}")
             try:
                 answer = json.loads(data)
+                error = answer.get("error")
+                if not isinstance(error, str):
+                    error = None
                 if answer["allowed"]:
-                    return Decision(allowed=True)
-                return Decision(allowed=False, retry_after=answer["retry_after_ms"] / 1000)
+                    return Decision(allowed=True, error=error)
+                return Decision(
+                    allowed=False,
+                    retry_after=answer["retry_after_ms"] / 1000,
+                    error=error,
+                )
             except (ValueError, KeyError, TypeError):
                 return self._failed("not a decision from the sidecar")
         return self._failed("the sidecar closed the connection")

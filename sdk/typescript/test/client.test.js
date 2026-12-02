@@ -49,6 +49,20 @@ test("a denied check says when to retry", async (t) => {
   assert.deepEqual(decision, { allowed: false, retryAfterMs: 1500 });
 });
 
+test("a cost is sent and an error denies", async (t) => {
+  const sidecar = await fake(t, () => ({
+    allowed: false,
+    retry_after_ms: 0,
+    error: "a cost of 9 is above the burst of 5",
+  }));
+  const decision = await new Client({ url: sidecar.url, timeoutMs: ROOMY }).check("tenant:42", {
+    cost: 9,
+  });
+  assert.deepEqual(sidecar.seen[0].body, { key: "tenant:42", cost: 9 });
+  assert.equal(decision.allowed, false);
+  assert.equal(decision.error, "a cost of 9 is above the burst of 5");
+});
+
 test("a check in a class sends the class", async (t) => {
   const sidecar = await fake(t, allow);
   await new Client({ url: sidecar.url, timeoutMs: ROOMY }).check("tenant:42", { class: "pro" });

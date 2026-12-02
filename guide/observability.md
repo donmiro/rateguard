@@ -12,7 +12,7 @@ println!("{} admitted, {} denied", stats.admitted, stats.denied);
 
 | Field | What a dashboard learns from it |
 |---|---|
-| `admitted`, `denied` | What this instance decided; in a dry run, `denied` counts what it would have denied |
+| `admitted`, `denied` | What this instance decided, in units of cost: a `check` is 1, a `check_n` its cost. In a dry run, `denied` counts what it would have denied |
 | `overflowed` | Checks on keys with no place of their own in the key table: if it grows, raise `tracked_keys` |
 | `cluster_size`, `counted_size` | Members seen, and the N the limit is shared over. A member heard of but not yet answered to a ping counts in `cluster_size` only. `counted_size` stays higher under `HoldDown` while a lost member is held, and is at least `max_members` while `members_full`; every key is then at the floor, see `max_members(n)` |
 | `suspects` | Members not heard from lately; many of them, a network in trouble |

@@ -26,7 +26,7 @@ client will do.
 
 | Method | Path | Body | Answer |
 |---|---|---|---|
-| POST | `/v1/check` | `{"key": "tenant:42", "class": "pro"}`, `class` optional | `200 {"allowed": true}` or `200 {"allowed": false, "retry_after_ms": 120}` |
+| POST | `/v1/check` | `{"key": "tenant:42", "class": "pro", "cost": 30}`, `class` and `cost` optional; `cost` defaults to 1 | `200 {"allowed": true}` or `200 {"allowed": false, "retry_after_ms": 120}`. A cost of 0 or above the key's burst is still `200`, with `"allowed": false`, `"retry_after_ms": 0` and `"error"`, and it changes nothing: one call cannot take more than the burst, and a `400` would look like the sidecar being down |
 | GET | `/v1/stats` | | what `Guard::stats` tells, as JSON, with the keys denied most, and those a shadow limit would deny most, by name; see [Stats](#stats) |
 | GET | `/v1/keys?class=pro&key=tenant:42` | | one key's rates, share, limit and shadow, as JSON; `404` while this node keeps no state for it; loopback only, never on `--metrics-listen`; see [One key](#one-key) |
 | GET | `/healthz` | | `200` while the node runs, `503` once it has left |

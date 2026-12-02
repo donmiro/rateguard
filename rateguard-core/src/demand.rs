@@ -41,13 +41,15 @@ impl Demand {
         }
     }
 
-    /// Counts a request, admitted or not.
+    /// Counts one unit, admitted or not. [`record_attempts`](Self::record_attempts)
+    /// counts several: a check of cost `n` is `n` units, and an ordinary
+    /// check is a cost of 1.
     pub fn record_attempt(&mut self) {
         self.attempts_since_tick += 1;
     }
 
-    /// Counts `n` requests at once, admitted or not: what a runtime that
-    /// enforces elsewhere collected since the last tick.
+    /// Counts `n` units at once, admitted or not: a cost, or what a runtime
+    /// that enforces elsewhere collected since the last tick.
     pub fn record_attempts(&mut self, n: u64) {
         self.attempts_since_tick += n;
     }

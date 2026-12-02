@@ -78,6 +78,19 @@ class ClientTest(unittest.TestCase):
         self.assertFalse(decision.allowed)
         self.assertEqual(decision.retry_after, 1.5)
 
+    def test_a_cost_is_sent_and_an_error_denies(self):
+        sidecar = self.fake(
+            lambda body: {
+                "allowed": False,
+                "retry_after_ms": 0,
+                "error": "a cost of 9 is above the burst of 5",
+            }
+        )
+        decision = self.client(sidecar.url).check("tenant:42", cost=9)
+        self.assertEqual(sidecar.seen[0][1], {"key": "tenant:42", "cost": 9})
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.error, "a cost of 9 is above the burst of 5")
+
     def test_a_check_in_a_class_sends_the_class(self):
         sidecar = self.fake(lambda body: {"allowed": True})
         self.client(sidecar.url).check("tenant:42", cls="pro")

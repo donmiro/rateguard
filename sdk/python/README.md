@@ -16,6 +16,10 @@ limiter = Client()  # http://127.0.0.1:7947, or $RATEGUARD_SIDECAR_URL
 decision = limiter.check("tenant:42", cls="pro")
 if not decision.allowed:
     return Response(status=429, headers={"Retry-After": str(math.ceil(decision.retry_after))})
+
+# 120 tokens of the same limit. A cost of 0, or above the burst, is denied
+# with decision.error set; the sidecar counts nothing.
+decision = limiter.check("tenant:42", cost=120)
 ```
 
 | Option | Default | Meaning |

@@ -73,7 +73,8 @@ fleet holds 1000 throughout, the shares following the replicas
   instance rejecting while its neighbours idle.
 - **Tariffs, changed live.** Classes of limits, per second, minute or hour,
   and one customer's own limit, all changed while the fleet runs; a shadow
-  limit and a dry run show what a new limit would deny before it does.
+  limit and a dry run show what a new limit would deny before it does. A
+  check can spend several units of the limit (`check_n`), for tokens or bytes.
 - **Bounded.** Two UDP datagrams per instance per 200 ms however much traffic
   you serve, and memory set by configuration, not by how many keys there are.
 - **Network partitions are a configuration choice**, with an overshoot bound

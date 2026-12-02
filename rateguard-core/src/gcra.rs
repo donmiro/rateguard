@@ -113,6 +113,15 @@ impl Quota {
         self.burst
     }
 
+    /// How many units one call can take: the burst, or fewer when the
+    /// burst tolerance is capped. A slow rate with a huge burst asks for
+    /// a tolerance past 292 years, and the cap shortens it, on the strict
+    /// side. A cost above this can never be admitted.
+    pub fn max_cost(&self) -> u32 {
+        let capacity = self.tau_nanos() / self.t_nanos() + 1;
+        capacity.min(u64::from(self.burst)) as u32
+    }
+
     /// The quota as one word, for an `AtomicU64`.
     pub fn pack(self) -> u64 {
         let (value, unit) = Self::encode_interval(self.interval);
@@ -219,20 +228,38 @@ impl Gcra {
         self.quota
     }
 
-    /// Admits or denies one request at `now`.
+    /// Admits or denies one unit at `now`. A cost of 1 in
+    /// [`check_n`](Self::check_n).
     pub fn check(&mut self, now: Nanos) -> Decision {
+        self.check_n(now, 1)
+    }
+
+    /// Admits or denies `cost` units at `now`. Admitting moves the
+    /// theoretical arrival time `cost` emission intervals forward.
+    /// `retry_at` on a denial is when another call of the same cost could
+    /// be admitted, unless other calls take that room first.
+    ///
+    /// # Panics
+    ///
+    /// If `cost` is 0, or above [`Quota::max_cost`]: that call can never
+    /// be admitted. The rateguard runtime returns an error instead.
+    pub fn check_n(&mut self, now: Nanos, cost: u32) -> Decision {
+        assert!(cost > 0, "cost must be > 0");
+        let max = self.quota.max_cost();
+        assert!(
+            cost <= max,
+            "cost must be <= {max}: a larger cost can never be admitted"
+        );
         let t = self.quota.t_nanos();
         let tau = self.quota.tau_nanos();
-
+        let units = u64::from(cost);
         let tat = self.tat.unwrap_or(now);
-        let earliest = tat.saturating_sub(tau);
-
+        let earliest = arrival_of_last(tat, t, tau, units);
         if now < earliest {
             return Decision::Deny { retry_at: earliest };
         }
-
         // Saturating: a TAT near the end of time must not wrap or panic.
-        self.tat = Some(std::cmp::max(tat, now).saturating_add(t));
+        self.tat = Some(tat.max(now).saturating_add(t.saturating_mul(units)));
         Decision::Allow
     }
 
@@ -293,9 +320,31 @@ impl AtomicGcra {
         Quota::unpack(self.quota.load(Ordering::Relaxed))
     }
 
-    /// Admits or denies one request at `now`.
+    /// Admits or denies one unit at `now`. A cost of 1 in
+    /// [`check_n`](Self::check_n).
     pub fn check(&self, now: Nanos) -> Decision {
-        step(&self.tat, self.quota.load(Ordering::Relaxed), now)
+        step_n(&self.tat, self.quota.load(Ordering::Relaxed), now, 1)
+    }
+
+    /// Admits or denies `cost` units at `now`, as [`Gcra::check_n`].
+    ///
+    /// A cost above [`Quota::max_cost`] is denied and moves nothing: the
+    /// burst may shrink between the runtime's check and this call. The
+    /// runtime refuses that cost as an error before calling, so a caller
+    /// does not retry it. [`Gcra::check_n`] panics instead, which suits the
+    /// single-threaded core.
+    ///
+    /// # Panics
+    ///
+    /// If `cost` is 0.
+    pub fn check_n(&self, now: Nanos, cost: u32) -> Decision {
+        assert!(cost > 0, "cost must be > 0");
+        step_n(
+            &self.tat,
+            self.quota.load(Ordering::Relaxed),
+            now,
+            u64::from(cost),
+        )
     }
 
     /// Like [`Gcra::set_quota`]: the debt carries over in requests.
@@ -332,18 +381,35 @@ impl AtomicGcra {
     }
 }
 
-/// One GCRA step on the TAT in `tat`, at the quota packed in `quota`: the
-/// decision of [`AtomicGcra::check`] and [`ShadowGcra::check`].
+/// When the last unit of a call of `cost` would arrive, minus the burst
+/// tolerance: the earliest `now` that admits it. `tat` is the theoretical
+/// arrival of the next unit, or `now` when nothing has been admitted yet.
 #[inline]
-fn step(tat: &AtomicU64, quota: u64, now: Nanos) -> Decision {
+fn arrival_of_last(tat: Nanos, t: Nanos, tau: Nanos, cost: u64) -> Nanos {
+    tat.saturating_add(t.saturating_mul(cost - 1))
+        .saturating_sub(tau)
+}
+
+/// One GCRA step of `cost` units on the TAT in `tat`, at the quota packed
+/// in `quota`: the decision of [`AtomicGcra::check_n`] and
+/// [`ShadowGcra::check_n`]. A cost above the burst tolerance is denied and
+/// moves nothing, which a shadow relies on: its burst may be smaller than
+/// the cost the real limit accepted. `cost` is at least 1.
+#[inline]
+fn step_n(tat: &AtomicU64, quota: u64, now: Nanos, cost: u64) -> Decision {
+    assert!(cost > 0, "cost must be > 0");
     let (t, tau) = Quota::decode(quota);
     let mut seen = tat.load(Ordering::Acquire);
     loop {
-        let earliest = seen.saturating_sub(tau);
+        // TAT 0 is "never admitted", the `None` of `Gcra`: the base is
+        // `now`, and a denial must not store it, or the next call would
+        // see a TAT and a cost above the tolerance would stay denied.
+        let base = if seen == 0 { now } else { seen };
+        let earliest = arrival_of_last(base, t, tau, cost);
         if now < earliest {
             return Decision::Deny { retry_at: earliest };
         }
-        let next = seen.max(now).saturating_add(t);
+        let next = base.max(now).saturating_add(t.saturating_mul(cost));
         match tat.compare_exchange_weak(seen, next, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => return Decision::Allow,
             Err(current) => seen = current,
@@ -438,17 +504,29 @@ impl ShadowGcra {
         }
     }
 
-    /// What the shadow says of one request at `now`, counting it; `None`
-    /// when off, at the cost of one `Relaxed` load. Inline, so that a
-    /// runtime checking a slot with no shadow pays that load and no call.
+    /// What the shadow says of one unit at `now`. A cost of 1 in
+    /// [`check_n`](Self::check_n).
     #[inline]
     pub fn check(&self, now: Nanos) -> Option<Decision> {
+        self.check_n(now, 1)
+    }
+
+    /// What the shadow says of `cost` units at `now`, counting them; `None`
+    /// when off, at the cost of one `Relaxed` load. Inline, so that a
+    /// runtime checking a slot with no shadow pays that load and no call.
+    /// A cost the shadow's burst cannot hold is denied and moves nothing.
+    ///
+    /// # Panics
+    ///
+    /// If `cost` is 0.
+    #[inline]
+    pub fn check_n(&self, now: Nanos, cost: u32) -> Option<Decision> {
         // The word is read once, and decoded only when it is not 0: a
         // concurrent switch off cannot make this decode the 0, an interval
         // of 0 that would deny nothing.
         match self.quota.load(Ordering::Relaxed) {
             0 => None,
-            packed => Some(step(&self.tat, packed, now)),
+            packed => Some(step_n(&self.tat, packed, now, u64::from(cost))),
         }
     }
 
@@ -902,5 +980,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_cost_spends_that_many_of_the_burst() {
+        let mut g = Gcra::new(quota(1_000, 5));
+        assert_eq!(g.check_n(0, 3), Decision::Allow);
+        assert_eq!(g.check_n(0, 2), Decision::Allow);
+        assert!(matches!(g.check_n(0, 1), Decision::Deny { .. }));
+    }
+
+    #[test]
+    fn the_atomic_gcra_and_the_shadow_agree_on_a_cost() {
+        let q = quota(1_000, 5);
+        let mut reference = Gcra::new(q);
+        let atomic = AtomicGcra::new(q);
+        let shadow = ShadowGcra::new();
+        shadow.set(Some(q), 0);
+        for cost in [1, 2, 2, 3, 1] {
+            let expected = reference.check_n(0, cost);
+            assert_eq!(atomic.check_n(0, cost), expected);
+            assert_eq!(shadow.check_n(0, cost), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_cost_is_admitted_once_its_units_have_elapsed() {
+        let mut g = Gcra::new(quota(1_000, 3));
+        assert_eq!(g.check_n(0, 1), Decision::Allow);
+        let Decision::Deny { retry_at } = g.check_n(0, 3) else {
+            panic!("three units need the one just taken to elapse");
+        };
+        assert!(matches!(g.check_n(retry_at - 1, 3), Decision::Deny { .. }));
+        assert_eq!(g.check_n(retry_at, 3), Decision::Allow);
+    }
+
+    #[test]
+    fn the_max_cost_of_an_ordinary_quota_is_its_burst() {
+        assert_eq!(quota(1_000, 5).max_cost(), 5);
+    }
+
+    #[test]
+    #[should_panic(expected = "cost must be > 0")]
+    fn a_cost_of_zero_is_refused() {
+        Gcra::new(quota(1_000, 5)).check_n(0, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "can never be admitted")]
+    fn a_cost_above_the_burst_is_refused() {
+        Gcra::new(quota(1_000, 5)).check_n(0, 6);
     }
 }

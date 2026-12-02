@@ -18,6 +18,10 @@ if (!decision.allowed) {
   res.setHeader("Retry-After", Math.ceil(decision.retryAfterMs / 1000));
   return res.status(429).end();
 }
+
+// 120 tokens of the same limit. A cost of 0, or above the burst, is denied
+// with decision.error set; the sidecar counts nothing.
+const spent = await limiter.check("tenant:42", { cost: 120 });
 ```
 
 | Option | Default | Meaning |

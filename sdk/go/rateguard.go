@@ -65,10 +65,12 @@ type Options struct {
 }
 
 // Decision says whether to serve a request, and if not, how long until a
-// retry may be admitted.
+// retry may be admitted. Error is set when the denial is not a rate limit:
+// a cost of zero, or one above the burst. Empty otherwise.
 type Decision struct {
 	Allowed    bool
 	RetryAfter time.Duration
+	Error      string
 }
 
 // Client checks keys through a rateguard-sidecar. Safe for concurrent use.
@@ -119,20 +121,39 @@ func New(o Options) *Client {
 
 // Check admits or denies one request for key in the default class.
 func (c *Client) Check(ctx context.Context, key string) (Decision, error) {
-	return c.check(ctx, map[string]string{"key": key})
+	return c.check(ctx, checkRequest{Key: key})
 }
 
 // CheckIn admits or denies one request for key in the class class.
 func (c *Client) CheckIn(ctx context.Context, class, key string) (Decision, error) {
-	return c.check(ctx, map[string]string{"key": key, "class": class})
+	return c.check(ctx, checkRequest{Key: key, Class: class})
+}
+
+// CheckN admits or denies cost units of key's limit in the default class.
+// A cost of 1 is Check. The sidecar denies a cost of 0 or above the burst
+// and sets Decision.Error; nothing is counted.
+func (c *Client) CheckN(ctx context.Context, key string, cost uint32) (Decision, error) {
+	return c.check(ctx, checkRequest{Key: key, Cost: &cost})
+}
+
+// CheckInN is CheckN for a key of the class class.
+func (c *Client) CheckInN(ctx context.Context, class, key string, cost uint32) (Decision, error) {
+	return c.check(ctx, checkRequest{Key: key, Class: class, Cost: &cost})
+}
+
+type checkRequest struct {
+	Key   string  `json:"key"`
+	Class string  `json:"class,omitempty"`
+	Cost  *uint32 `json:"cost,omitempty"`
 }
 
 type answer struct {
 	Allowed      *bool  `json:"allowed"`
 	RetryAfterMs *int64 `json:"retry_after_ms"`
+	Error        string `json:"error"`
 }
 
-func (c *Client) check(ctx context.Context, body map[string]string) (Decision, error) {
+func (c *Client) check(ctx context.Context, body checkRequest) (Decision, error) {
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return c.onError, err
@@ -166,10 +187,13 @@ func (c *Client) check(ctx context.Context, body map[string]string) (Decision, e
 		return c.onError, fmt.Errorf("rateguard: not a decision from the sidecar: %v", err)
 	}
 	if *a.Allowed {
-		return Decision{Allowed: true}, nil
+		return Decision{Allowed: true, Error: a.Error}, nil
 	}
 	if a.RetryAfterMs == nil {
 		return c.onError, fmt.Errorf("rateguard: a denial from the sidecar with no retry_after_ms")
 	}
-	return Decision{RetryAfter: time.Duration(*a.RetryAfterMs) * time.Millisecond}, nil
+	return Decision{
+		RetryAfter: time.Duration(*a.RetryAfterMs) * time.Millisecond,
+		Error:      a.Error,
+	}, nil
 }

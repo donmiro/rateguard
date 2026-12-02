@@ -114,8 +114,11 @@ export class SidecarError extends Error {
 /** Checks keys through a rateguard-sidecar on this machine. */
 export class Client {
   constructor(options?: ClientOptions);
-  /** Admits or denies one request for `key`, in `class` or the default one. */
-  check(key: string, options?: { class?: string }): Promise<Decision>;
+  /**
+   * Admits or denies one request for `key`, in `class` or the default one.
+   * `cost` spends that many units of the limit; left out, one.
+   */
+  check(key: string, options?: { class?: string; cost?: number }): Promise<Decision>;
   /** What the sidecar admitted and denied, and why. */
   stats(): Promise<Stats>;
   /** One key, in `class` or the default one; null while it is not tracked. */

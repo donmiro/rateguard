@@ -122,7 +122,8 @@ impl Config {
 /// since it last told: see [`Limiter::record`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
-    /// Requests, admitted or not.
+    /// Units of cost, admitted or not. A check is one; [`Limiter::check_n`]
+    /// adds its cost.
     pub attempts: u64,
     /// Of those, the ones denied.
     pub denials: u64,
@@ -214,11 +215,23 @@ impl Limiter {
         self.cap = cap;
     }
 
-    /// Admits or denies one request for `key` at the config's limit. The
+    /// Admits or denies one unit for `key` at the config's limit. The
     /// attempt counts toward the key's demand either way, cold keys
-    /// included.
+    /// included. A cost of 1 in [`check_n`](Self::check_n).
     pub fn check(&mut self, key: u64, now: Nanos, cluster_size: usize) -> Decision {
         self.check_in(key, self.config.limit, now, cluster_size)
+    }
+
+    /// Like [`check`](Limiter::check), spending `cost` units. The demand,
+    /// the denial count and the shadow count that many too: the limit is
+    /// in the same units, and [`check`](Self::check) is a cost of 1.
+    ///
+    /// # Panics
+    ///
+    /// If `cost` is 0 or above the limit's burst. A larger cost can never
+    /// be admitted.
+    pub fn check_n(&mut self, key: u64, now: Nanos, cluster_size: usize, cost: u32) -> Decision {
+        self.check_in_n(key, self.config.limit, now, cluster_size, cost)
     }
 
     /// Like [`check`](Limiter::check), for a key with a limit of its own.
@@ -236,12 +249,37 @@ impl Limiter {
         now: Nanos,
         cluster_size: usize,
     ) -> Decision {
+        self.check_in_n(key, limit, now, cluster_size, 1)
+    }
+
+    /// Like [`check_in`](Limiter::check_in), spending `cost` units. See
+    /// [`check_n`](Self::check_n).
+    ///
+    /// # Panics
+    ///
+    /// As [`check_in`](Limiter::check_in), and if `cost` is 0 or above
+    /// `limit.burst`.
+    pub fn check_in_n(
+        &mut self,
+        key: u64,
+        limit: Limit,
+        now: Nanos,
+        cluster_size: usize,
+        cost: u32,
+    ) -> Decision {
+        assert!(cost > 0, "cost must be > 0");
+        assert!(
+            cost <= limit.burst,
+            "cost must be <= the burst {}: a larger cost can never be admitted",
+            limit.burst
+        );
         let state = self.entry(key, limit, now, cluster_size);
-        state.demand.record_attempt();
-        state.requests.record_attempt();
-        let decision = state.gcra.check(now);
+        let units = u64::from(cost);
+        state.demand.record_attempts(units);
+        state.requests.record_attempts(units);
+        let decision = state.gcra.check_n(now, cost);
         if decision != Decision::Allow {
-            state.denials.record_attempt();
+            state.denials.record_attempts(units);
         }
         decision
     }
@@ -268,7 +306,27 @@ impl Limiter {
         now: Nanos,
         cluster_size: usize,
     ) -> (Decision, Option<Decision>) {
-        let decision = self.check_in(key, limit, now, cluster_size);
+        self.check_in_n_traced(key, limit, shadow, now, cluster_size, 1)
+    }
+
+    /// Like [`check_in_traced`](Limiter::check_in_traced), spending `cost`
+    /// units of both the limit and the shadow.
+    ///
+    /// # Panics
+    ///
+    /// As [`check_in_n`](Limiter::check_in_n), for either limit. A cost
+    /// the shadow's burst cannot hold is denied by the shadow and moves
+    /// the shadow nothing.
+    pub fn check_in_n_traced(
+        &mut self,
+        key: u64,
+        limit: Limit,
+        shadow: Option<Limit>,
+        now: Nanos,
+        cluster_size: usize,
+        cost: u32,
+    ) -> (Decision, Option<Decision>) {
+        let decision = self.check_in_n(key, limit, now, cluster_size, cost);
         let Some(shadow) = shadow else {
             self.shadows.remove(&key);
             return (decision, None);
@@ -283,9 +341,20 @@ impl Limiter {
         if gcra.quota() != wanted {
             gcra.set_quota(wanted, now);
         }
-        let traced = gcra.check(now);
+        // A cost the shadow cannot hold is denied and moves it nothing:
+        // `check_n` would panic, and panicking would undo nothing already
+        // counted on the real limit.
+        let traced = if cost > gcra.quota().max_cost() {
+            // Not a time to retry: this cost cannot fit the shadow. One
+            // nanosecond ahead only so the denial is not "right now".
+            Decision::Deny {
+                retry_at: now.saturating_add(1),
+            }
+        } else {
+            gcra.check_n(now, cost)
+        };
         if traced != Decision::Allow {
-            state.shadow_denials.record_attempt();
+            state.shadow_denials.record_attempts(u64::from(cost));
         }
         (decision, Some(traced))
     }
@@ -1397,6 +1466,32 @@ mod tests {
             "the heavy key is evicted before it is measured"
         );
         assert!(l.is_hot(heavy), "the heavy key never turns hot");
+    }
+
+    #[test]
+    fn a_cost_is_counted_in_units_and_spends_that_much_of_the_burst() {
+        let mut l = limiter();
+        l.tick(0, N);
+        assert_eq!(l.check_n(KEY, 0, N, 7), Decision::Allow);
+        assert!(matches!(l.check_n(KEY, 0, N, 7), Decision::Deny { .. }));
+        l.tick(ONE_SEC, N);
+        let rates = l.key_rates(KEY).unwrap();
+        assert!(
+            (rates.requests_per_sec - 14.0).abs() < 0.05,
+            "14 units over the second, got {}",
+            rates.requests_per_sec
+        );
+        assert!(
+            (rates.denied_per_sec - 7.0).abs() < 0.05,
+            "the second call denied, got {}",
+            rates.denied_per_sec
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "can never be admitted")]
+    fn a_cost_above_the_burst_is_refused_by_the_limiter() {
+        limiter().check_n(KEY, 0, N, 11);
     }
 
     #[test]

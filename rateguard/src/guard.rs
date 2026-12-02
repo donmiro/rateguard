@@ -159,19 +159,50 @@ impl Guard {
         crate::Builder::new()
     }
 
-    /// Admits or denies one request for `key`. No I/O, no lock shared with
-    /// the network, the same latency whatever the state of the cluster.
+    /// Admits or denies one unit of `key`'s limit. No I/O, no lock shared
+    /// with the network, the same latency whatever the state of the cluster.
     /// The key is hashed here, at a cost that grows with its length: keep
-    /// keys short, or hash long ones yourself.
+    /// keys short, or hash long ones yourself. A cost of 1 in
+    /// [`check_n`](Self::check_n).
     pub fn check(&self, key: &str) -> Decision {
-        self.check_hashed(0, self.hash(0, key)).decision
+        self.check_hashed(0, self.hash(0, key), 1)
+            .expect("a cost of 1 fits every burst")
+            .decision
     }
 
     /// Like [`check`](Guard::check), telling what the default class's
     /// shadow would have decided too; see
     /// [`check_in_traced`](Guard::check_in_traced).
     pub fn check_traced(&self, key: &str) -> Checked {
-        self.check_hashed(0, self.hash(0, key))
+        self.check_hashed(0, self.hash(0, key), 1)
+            .expect("a cost of 1 fits every burst")
+    }
+
+    /// Like [`check`](Self::check), spending `cost` units of the limit.
+    /// The limit, the demand and the counters are all in these units: a
+    /// limit of 1000 is 1000 tokens a second when each call passes the
+    /// tokens it spent. [`check`](Self::check) is a cost of 1, so a limit
+    /// counted in requests is unchanged.
+    ///
+    /// A cost of 0, or above the burst the key is held to, is refused and
+    /// changes nothing. One call cannot take more than the burst, and a
+    /// larger one could never be admitted, so it is not a denial to retry.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ZeroCost`], [`Error::CostAboveBurst`].
+    pub fn check_n(&self, key: &str, cost: u32) -> Result<Decision, Error> {
+        Ok(self.check_hashed(0, self.hash(0, key), cost)?.decision)
+    }
+
+    /// Like [`check_n`](Self::check_n), telling what the default class's
+    /// shadow would have decided too.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_n_traced(&self, key: &str, cost: u32) -> Result<Checked, Error> {
+        self.check_hashed(0, self.hash(0, key), cost)
     }
 
     /// Like [`check`](Guard::check), for a key of the class `class`: at
@@ -187,6 +218,15 @@ impl Guard {
     /// ```
     pub fn check_in(&self, class: &str, key: &str) -> Decision {
         self.check_in_traced(class, key).decision
+    }
+
+    /// Like [`check_n`](Self::check_n), for a key of the class `class`.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_in_n(&self, class: &str, key: &str, cost: u32) -> Result<Decision, Error> {
+        Ok(self.check_in_n_traced(class, key, cost)?.decision)
     }
 
     /// Like [`check_in`](Guard::check_in), telling what the key's shadow
@@ -205,8 +245,20 @@ impl Guard {
     /// # }
     /// ```
     pub fn check_in_traced(&self, class: &str, key: &str) -> Checked {
+        self.check_in_n_traced(class, key, 1)
+            .expect("a cost of 1 fits every burst")
+    }
+
+    /// Like [`check_in_traced`](Self::check_in_traced), spending `cost`
+    /// units. The shadow is asked the same cost: one its burst cannot
+    /// hold is a shadow denial and moves the shadow nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_in_n_traced(&self, class: &str, key: &str, cost: u32) -> Result<Checked, Error> {
         let class = class_hash(class);
-        self.check_hashed(class, self.hash(class, key))
+        self.check_hashed(class, self.hash(class, key), cost)
     }
 
     /// The hash this node stores and gossips `key` of the class `class`
@@ -222,7 +274,10 @@ impl Guard {
         salted_hash_in(self.shared.salt.as_ref(), class, key)
     }
 
-    fn check_hashed(&self, class: u64, key: u64) -> Checked {
+    fn check_hashed(&self, class: u64, key: u64, cost: u32) -> Result<Checked, Error> {
+        if cost == 0 {
+            return Err(Error::ZeroCost);
+        }
         let shared = &*self.shared;
         let now = shared.now();
         let (slot, taken) = shared.table.claim(key);
@@ -234,20 +289,12 @@ impl Guard {
         if mend {
             slot.class.store(class, Ordering::Relaxed);
         }
-        // Then the attempt, released after the class: the background task
-        // that takes the attempt sees the class it belongs to. Counted
-        // before the GCRA step, so that a slot with an attempt to count is
-        // not freed under the check, see the background task's tick.
-        slot.count_attempt(if mend {
-            Ordering::Release
-        } else {
-            Ordering::Relaxed
-        });
         // A slot taken just now carries the strictest quota of any class
-        // and no shadow: it gets its own class's of both. If the slot went
-        // to another key meanwhile, a race for this one lost after all, the
-        // quota goes back to the free slots' strict one and the shadow off,
-        // for the background task to set right at its next tick.
+        // and no shadow: it gets its own class's of both, before the cost
+        // is judged against that burst. If the slot went to another key
+        // meanwhile, a race for this one lost after all, the quota goes
+        // back to the free slots' strict one and the shadow off, for the
+        // background task to set right at its next tick.
         if taken {
             let (quota, shadow) = shared.fresh_quota(class, key);
             slot.gcra.set_quota(quota, now);
@@ -258,18 +305,40 @@ impl Guard {
                 slot.shadow.set(None, now);
             }
         }
-        let decision = slot.gcra.check(now);
+        // A cost the burst cannot hold is refused before anything is
+        // counted: it can never be admitted, and counting it would only
+        // inflate the key's demand.
+        if cost > 1 {
+            let max = slot.gcra.quota().max_cost();
+            if cost > max {
+                return Err(Error::CostAboveBurst { cost, burst: max });
+            }
+        }
+        // Then the units, released after the class: the background task
+        // that takes them sees the class they belong to. Counted before
+        // the GCRA step, so that a slot with a cost to count is not freed
+        // under the check, see the background task's tick.
+        slot.count_attempts(
+            cost,
+            if mend {
+                Ordering::Release
+            } else {
+                Ordering::Relaxed
+            },
+        );
+        let decision = slot.gcra.check_n(now, cost);
         // The shadow sees every attempt, those just denied included, and
         // decides nothing: off, it costs one load from this slot's line.
-        let shadow = slot.shadow.check(now);
+        // A cost its burst cannot hold is denied and moves it nothing.
+        let shadow = slot.shadow.check_n(now, cost);
         if let Some(gcra::Decision::Deny { .. }) = shadow {
-            slot.count_shadow_denial();
+            slot.count_shadow_denials(cost);
         }
         let shadow = shadow.map(|shadow| Decision::at(shadow, now));
         let decision = match decision {
             gcra::Decision::Allow => Decision::Allow,
             denied => {
-                slot.count_denial();
+                slot.count_denials(cost);
                 if shared.dry_run.load(Ordering::Relaxed) {
                     Decision::Allow
                 } else {
@@ -277,7 +346,7 @@ impl Guard {
                 }
             }
         };
-        Checked { decision, shadow }
+        Ok(Checked { decision, shadow })
     }
 
     /// The node's state as of the last tick of its background task, for a

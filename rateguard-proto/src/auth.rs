@@ -386,8 +386,9 @@ mod tests {
         }
     }
 
-    // The worst case of spec §1, measured on 2026-10-19: every field at its
-    // widest, twelve IPv6 records and a full report of demand.
+    // The worst case of spec §1, measured on 2026-12-04 with the round a
+    // u32: every field at its widest, twelve IPv6 records and a full report
+    // of demand.
     #[test]
     fn the_largest_message_fits_framed() {
         let message = Message::PingReq {
@@ -418,7 +419,7 @@ mod tests {
             }],
         };
         let bytes = encode(&message).unwrap();
-        assert_eq!(bytes.len(), 1305);
+        assert_eq!(bytes.len(), 1307);
         assert!(bytes.len() + FRAME_OVERHEAD <= MAX_DATAGRAM);
         let auth = auth(GossipAuth::Required, &[&A]);
         let frame = auth.seal(&bytes);

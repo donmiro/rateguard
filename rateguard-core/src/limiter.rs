@@ -121,6 +121,7 @@ impl Config {
 /// What a runtime that enforces in its own table counted for one key
 /// since it last told: see [`Limiter::record`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Tally {
     /// Units of cost, admitted or not. A check is one; [`Limiter::check_n`]
     /// adds its cost.
@@ -132,10 +133,23 @@ pub struct Tally {
     pub shadow_denials: u64,
 }
 
+impl Tally {
+    /// A tally of `attempts`, of which `denials` were denied and
+    /// `shadow_denials` would have been by the shadow limit.
+    pub const fn new(attempts: u64, denials: u64, shadow_denials: u64) -> Self {
+        Self {
+            attempts,
+            denials,
+            shadow_denials,
+        }
+    }
+}
+
 /// A key's requests, denials and shadow denials a second, over the last
 /// ten seconds or so: one window for all three, so that a key's share of
 /// denials is their ratio.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct KeyRates {
     /// Requests, admitted or not.
     pub requests_per_sec: f64,

@@ -87,7 +87,7 @@ fleet holds 1000 throughout, the shares following the replicas
 
 ```toml
 [dependencies]
-rateguard = "0.8"
+rateguard = "0.9"
 ```
 
 Requires Rust 1.88 or newer (2024 edition). Optional features:

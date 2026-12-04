@@ -146,11 +146,11 @@ impl Slot {
         // Acquire: a slot's class, written before its first attempt, is
         // seen with it.
         let counts = self.counts.swap(0, Ordering::Acquire);
-        Tally {
-            attempts: counts & (DENIAL - 1),
-            denials: counts >> 32,
-            shadow_denials: self.shadow_denials.swap(0, Ordering::Relaxed),
-        }
+        Tally::new(
+            counts & (DENIAL - 1),
+            counts >> 32,
+            self.shadow_denials.swap(0, Ordering::Relaxed),
+        )
     }
 }
 
@@ -446,14 +446,7 @@ mod tests {
         slot.count_denial();
         slot.count_denial();
         slot.count_shadow_denial();
-        assert_eq!(
-            slot.take_counts(),
-            Tally {
-                attempts: 5,
-                denials: 2,
-                shadow_denials: 1
-            }
-        );
+        assert_eq!(slot.take_counts(), Tally::new(5, 2, 1));
         assert_eq!(
             slot.take_counts(),
             Tally::default(),

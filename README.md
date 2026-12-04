@@ -1,4 +1,9 @@
-# rateguard
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/logo-dark.svg">
+    <img alt="rateguard" src="https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/logo.svg" height="64">
+  </picture>
+</h1>
 
 [![CI](https://github.com/donmiro/rateguard/actions/workflows/ci.yml/badge.svg)](https://github.com/donmiro/rateguard/actions/workflows/ci.yml)
 [![license: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)

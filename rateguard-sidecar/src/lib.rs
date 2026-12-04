@@ -36,6 +36,10 @@
 //! checks or changes anything, and nothing that names a key: `/v1/keys` and
 //! the key names in `/v1/stats` may be personal data.
 
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg"
+)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

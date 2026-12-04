@@ -13,6 +13,10 @@
 //! - membership: [`member`], SWIM's member table, behind the
 //!   [`Membership`](membership::Membership) trait;
 //! - [`node`]: one cluster member, driving both through events.
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg"
+)]
 #![warn(missing_docs)]
 
 pub mod allocation;

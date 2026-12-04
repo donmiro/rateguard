@@ -11,6 +11,10 @@
 //! the bytes of an unsigned message are those of 0.5. The feature is off by
 //! default: `rateguard-core` encodes and decodes bare messages only, and
 //! keeps the hash crates out of its dependencies.
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg"
+)]
 #![warn(missing_docs)]
 
 #[cfg(feature = "auth")]

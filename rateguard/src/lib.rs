@@ -28,6 +28,10 @@
 //! The gossip is not encrypted, and by default not authenticated either:
 //! run the nodes on a network you trust, or have them sign it with a
 //! shared secret, see [`Builder::gossip_auth`].
+#![doc(
+    html_logo_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg",
+    html_favicon_url = "https://raw.githubusercontent.com/donmiro/rateguard/main/assets/logo/icon.svg"
+)]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 

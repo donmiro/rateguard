@@ -7,6 +7,10 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- A logo, in `assets/logo`, on the README and in the crates' documentation.
+
 ## [0.9.0] - 2026-12-04
 
 Breaking wire format and API. `rateguard`, `rateguard-core` and

@@ -68,6 +68,8 @@ async fn the_background_task_publishes_counts_and_state() {
         ("rateguard_held", vec![("reason", "without_quorum")], 0.0),
         ("rateguard_held", vec![("reason", "members_full")], 0.0),
         ("rateguard_dry_run", vec![], 0.0),
+        ("rateguard_running", vec![], 1.0),
+        ("rateguard_gossip_secrets", vec![], 0.0),
         (
             "rateguard_rejected_datagrams_total",
             vec![("reason", "unsigned")],
@@ -122,6 +124,20 @@ async fn the_background_task_publishes_counts_and_state() {
                 .map(|(n, l, _)| (n, l))
                 .zip(seen)
                 .collect::<Vec<_>>()
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    guard.leave().await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        let snapshot = snapshotter.snapshot().into_vec();
+        if value(&snapshot, "rateguard_running", &[], &me) == Some(0.0) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "running stayed up after leave"
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -137,6 +138,22 @@ func TestTheURLComesFromTheEnvironmentByDefault(t *testing.T) {
 	t.Setenv("RATEGUARD_SIDECAR_URL", f.URL)
 	if d, err := New(Options{}).Check(context.Background(), "k"); err != nil || !d.Allowed {
 		t.Fatalf("got %+v, %v", d, err)
+	}
+}
+
+func TestAnInvalidUTF8KeyIsNotCollapsed(t *testing.T) {
+	var raw []byte
+	f := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{"allowed":true}`))
+	}))
+	t.Cleanup(f.Close)
+	key := string([]byte{0xff, 0xfe})
+	if _, err := New(Options{URL: f.URL}).Check(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"key":[255,254]`) {
+		t.Fatalf("sent %s", raw)
 	}
 }
 

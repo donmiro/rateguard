@@ -7,8 +7,30 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The demand report's round is a `u32`. A recording 0.75 to 1 of the old
+  `u16` circle ago (about 2.7 to 3.6 hours) no longer looks newer than the
+  live round. Rounds that fit in 16 bits encode as they did; a node from
+  0.8.1 cannot read a round past 65535, so a fleet that stays up past
+  about 3.6 hours must be updated together.
+- After `leave`, or after the background task panics, the key table is
+  freed. Checks while the process is still draining each get a slot at
+  the floor instead of sharing the overflow slot.
+- The sidecar hashes a key's raw bytes. A key that is not UTF-8 no longer
+  shares the limit of the replacement character. Valid UTF-8 is unchanged.
+  The Go client sends such a key as a JSON array of bytes.
+
 ### Added
 
+- `rateguard_running` and a publish when the node stops, so a dashboard
+  tells a dead node from one that is merely quiet. `rateguard_held` no
+  longer freezes at the last tick.
+- `Stats::gossip_secrets` and `Stats::secrets_age`: how many gossip
+  secrets are loaded and how long ago, also `gossip_secrets` and
+  `secrets_age_ms` on the sidecar's `/v1/stats`, and the gauge
+  `rateguard_gossip_secrets`.
+- `Guard::check_n_bytes` and `check_in_n_bytes`.
 - `Guard::check_n`, `check_in_n` and the traced forms: a check spends `cost`
   units of the limit, for tokens or bytes. `check` is a cost of 1. The
   demand, the denial counters and a shadow count the same units; the key

@@ -19,12 +19,13 @@ println!("{} admitted, {} denied", stats.admitted, stats.denied);
 | `joining`, `learning`, `without_quorum`, `members_full` | Why every key is held at the floor `R × β / N`, if one is true: no peer reached yet, peers not yet told this node's demand, no majority under `Quorum`, or a newcomer refused for a full member table in the last 10 minutes (N is then at least `max_members`) |
 | `tracked_keys`, `hot_keys` | Keys with state here, and keys coordinated with the peers |
 | `since_last_round` | Far over the protocol period, the background task is stuck |
-| `running`, `dry_run` | Whether the node still runs, and whether this is a dry run |
+| `running`, `dry_run` | Whether the node still runs, also the gauge `rateguard_running`, published again when the node leaves or its task dies so a dead node does not keep looking healthy. `dry_run` is whether this is a dry run |
 | `most_denied` | The keys denied most lately (ten, or `most_denied(k)`), with their `denied_per_sec`, `requests_per_sec` and `shadow_denied_per_sec`, all over the same ten seconds or so: who is being limited, and what share of its requests. By hash: match them with `guard.key_hash_in(class, key)` |
 | `shadow_denied`, `most_shadow_denied` | What shadow limits would have denied, in all, and by key, sorted by it: who a new limit would limit |
 | `unknown_class` | Checks in a class this instance does not know, held to the default limit |
 | `identity_conflicts` | Times this instance had to outbid an `Alive` record of itself it did not make. A restart that starts above the incarnation the cluster still holds adds nothing; steady growth means two instances advertise one address |
 | `members_refused` | News of members not seen before, refused because the member table was full (`max_members(n)`). Steady growth means a fleet bigger than the cap, or a stranger flooding unsigned gossip with made-up members |
+| `gossip_secrets`, `secrets_age` | How many gossip secrets are loaded (0, 1, or 2 during a rotation) and how long ago they were installed. A pod still on the previous step shows the old count, or an age that did not reset when the secret file changed |
 | `gossip_auth`, `rejected_datagrams` | How this instance signs its gossip, and the datagrams it refused, by reason: `unsigned`, `bad_tag`, `malformed` (no message, or a sender under an ID its address does not give), `mismatched_records` (records after the sender's under a wrong ID, dropped from a datagram otherwise taken), and `mismatched_salt` (demand reports ignored because the sender's salt fingerprint did not match). A growing `bad_tag`, secrets that do not match the peers'; a growing `unsigned`, a peer not signing yet, or a stranger; a growing `mismatched_salt`, a rolling key-salt update or a misconfigured salt file |
 
 `guard.share(key)` is the rate one key is admitted at on this instance now:

@@ -18,9 +18,9 @@
 //! snapshot replaced by a new epoch, or by a jump of rounds no live peer
 //! makes. A replay can then make this node stricter, and it never locks
 //! the peer's live reports out: they land among the contested ones and
-//! count. It makes the node looser only if recorded within a quarter
-//! circle of a whole one ago (2.7 to 3.6 h at 200 ms a round, or a
-//! multiple), and only until the peer's next report. A lost report costs a
+//! count. A `u16` round made a recording 0.75 to 1 circle old (about 2.7 to
+//! 3.6 hours) look newer; the round is a `u32` now, and half a circle is
+//! about 27 years at 200 ms a round. A lost report costs a
 //! round of accuracy and an exact duplicate costs nothing; a reordered one
 //! may make the node stricter for one stale window, never looser.
 //!
@@ -46,7 +46,7 @@ pub struct Heard {
     /// still counts.
     pub primary: bool,
     /// The peer's round of the report the demand comes from.
-    pub round: u16,
+    pub round: u32,
     /// When this node took that report in; for a contested key, the latest
     /// of the reports merged into it, which its stale window counts from.
     pub heard_at: Nanos,
@@ -55,8 +55,8 @@ pub struct Heard {
 /// Whether round `a` comes after round `b`. Rounds wrap, so they compare
 /// as serial numbers (RFC 1982): `a` is newer if it is less than half the
 /// circle ahead of `b`.
-pub fn round_is_newer(a: u16, b: u16) -> bool {
-    a != b && a.wrapping_sub(b) < 0x8000
+pub fn round_is_newer(a: u32, b: u32) -> bool {
+    a != b && a.wrapping_sub(b) < 0x8000_0000
 }
 
 /// How many protocol periods a peer's snapshot outlives the last message
@@ -86,7 +86,7 @@ const MAX_CONTESTED: usize = 4 * MAX_DEMAND_KEYS;
 /// round this far ahead is more likely one recorded over half a circle ago.
 /// In a larger cluster a genuine jump this long only makes the node stricter
 /// for one window.
-const IMPLAUSIBLE_JUMP: u16 = 0x4000;
+const IMPLAUSIBLE_JUMP: u32 = 0x4000;
 
 #[derive(Debug, Clone)]
 struct Snapshot {
@@ -95,7 +95,7 @@ struct Snapshot {
     /// saw it change. A late or replayed report of one of them must not
     /// replace the current snapshot.
     past_epochs: Vec<u32>,
-    round: u16,
+    round: u32,
     heard_at: Nanos,
     keys: HashMap<u64, (f32, bool)>,
 }
@@ -105,7 +105,7 @@ struct Snapshot {
 struct Contested {
     demand: f32,
     primary: bool,
-    round: u16,
+    round: u32,
     heard_at: Nanos,
 }
 
@@ -122,7 +122,7 @@ impl Peer {
     // Merges what a report said into the contested entries, per key at the
     // maximum, stamped `heard_at`. A key the report leaves out is not news
     // here: a report not taken may only raise the peer.
-    fn contest(&mut self, keys: &HashMap<u64, (f32, bool)>, round: u16, heard_at: Nanos) {
+    fn contest(&mut self, keys: &HashMap<u64, (f32, bool)>, round: u32, heard_at: Nanos) {
         for (&key, &(demand, primary)) in keys {
             match self.contested.entry(key) {
                 Entry::Occupied(mut entry) => {
@@ -357,7 +357,7 @@ mod tests {
     const KEY: u64 = 42;
     const EPOCH: u32 = 7;
 
-    fn report_of(round: u16, keys: &[(u64, f32)]) -> DemandReport {
+    fn report_of(round: u32, keys: &[(u64, f32)]) -> DemandReport {
         DemandReport {
             origin: PEER.get(),
             epoch: EPOCH,
@@ -374,7 +374,7 @@ mod tests {
         }
     }
 
-    fn report(round: u16, demand: f32) -> DemandReport {
+    fn report(round: u32, demand: f32) -> DemandReport {
         report_of(round, &[(KEY, demand)])
     }
 
@@ -387,9 +387,12 @@ mod tests {
         assert!(round_is_newer(1, 0));
         assert!(!round_is_newer(0, 1));
         assert!(!round_is_newer(7, 7), "a round is not newer than itself");
-        assert!(round_is_newer(0, u16::MAX), "0 follows 65535");
-        assert!(round_is_newer(100, u16::MAX - 100));
-        assert!(!round_is_newer(u16::MAX, 0));
+        assert!(
+            round_is_newer(0, u32::MAX),
+            "0 follows the top of the circle"
+        );
+        assert!(round_is_newer(100, u32::MAX - 100));
+        assert!(!round_is_newer(u32::MAX, 0));
     }
 
     #[test]
@@ -436,7 +439,7 @@ mod tests {
     }
 
     // The round of the report taken: what a late one must not replace.
-    fn taken_round(table: &PeerDemand) -> Option<u16> {
+    fn taken_round(table: &PeerDemand) -> Option<u32> {
         table.peers[&PEER]
             .snapshot
             .as_ref()
@@ -518,7 +521,7 @@ mod tests {
         assert_eq!(demand(&t), Some(50.0), "a third epoch is a new restart");
     }
 
-    fn in_epoch(epoch: u32, round: u16, key: u64, demand: f32) -> DemandReport {
+    fn in_epoch(epoch: u32, round: u32, key: u64, demand: f32) -> DemandReport {
         DemandReport {
             epoch,
             ..report_of(round, &[(key, demand)])
@@ -663,7 +666,7 @@ mod tests {
         // circle of rounds further, ~1.8 h later: it looks newer.
         let recorded = report(100, 900.0);
         t.apply(PEER, &recorded, 100 * PERIOD);
-        for round in 101..=32_900u16 {
+        for round in 101..=32_900u32 {
             let at = round as Nanos * PERIOD;
             t.apply(PEER, &report(round, 5.0), at);
             t.expire(at, WINDOW);
@@ -673,7 +676,7 @@ mod tests {
         let replayed_at = 32_900 * PERIOD + 1;
         t.apply(PEER, &recorded, replayed_at);
         assert!(t.total(KEY) >= 5.0, "a replay may only raise the peer");
-        for round in 32_901..=32_950u16 {
+        for round in 32_901..=32_950u32 {
             let at = round as Nanos * PERIOD;
             t.apply(PEER, &report(round, 5.0), at);
             assert!(t.total(KEY) >= 5.0, "round {round}: {}", t.total(KEY));
@@ -687,13 +690,25 @@ mod tests {
     }
 
     #[test]
+    fn a_report_from_the_old_u16_circle_does_not_lower_the_peer() {
+        let mut t = PeerDemand::new();
+        let live = 50_000u32;
+        t.apply(PEER, &report(live, 5.0), 0);
+        // 0.8 of a u16 circle behind. That used to look newer by less than
+        // a quarter circle and replace the snapshot with the lower demand.
+        let recorded = live.wrapping_sub((0.8 * 65536.0) as u32);
+        t.apply(PEER, &report(recorded, 1.0), 1);
+        assert_eq!(t.total(KEY), 5.0);
+    }
+
+    #[test]
     fn a_report_of_an_unseen_epoch_does_not_lock_out_the_live_one() {
         let mut t = PeerDemand::new();
         let (old, live) = (11, 22);
         t.apply(PEER, &in_epoch(live, 100, KEY, 10.0), 0);
         let replayed_at = 1;
         t.apply(PEER, &in_epoch(old, 7, KEY, 5000.0), replayed_at);
-        for round in 101..200u16 {
+        for round in 101..200u32 {
             let at = (round - 100) as Nanos * PERIOD;
             t.apply(PEER, &in_epoch(live, round, KEY, 10.0), at);
             t.expire(at, WINDOW);

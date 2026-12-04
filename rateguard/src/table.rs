@@ -308,6 +308,23 @@ impl KeyTable {
             .find(|slot| slot.key.load(Ordering::Acquire) == key)
     }
 
+    /// Frees every tracked slot onto `quota` and clears the overflow slot.
+    /// A slot taken again between the visit and the release is left alone:
+    /// [`release`](Self::release) only frees a slot that still holds the key.
+    pub fn release_all(&self, quota: Quota) {
+        let mut held = Vec::new();
+        self.for_each(|key, _| held.push(key));
+        for key in held {
+            if let Some(slot) = self.find(key) {
+                self.release(slot, key, quota);
+            }
+        }
+        self.overflow.gcra.reset(quota);
+        self.overflow.shadow.reset();
+        self.overflow.counts.store(0, Ordering::Relaxed);
+        self.overflow.shadow_denials.store(0, Ordering::Relaxed);
+    }
+
     /// Whether `slot` holds `key` now.
     pub fn holds(&self, slot: &Slot, key: u64) -> bool {
         slot.key.load(Ordering::Acquire) == key

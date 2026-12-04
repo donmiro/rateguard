@@ -171,7 +171,12 @@ pub(crate) async fn run<T: Transport>(
     // they do, they no longer count this node.
     if let Some(shared) = shared.upgrade() {
         hold_at_floor(&shared, node.limiter().config());
+        // No more ticks to free slots. A drain that keeps answering would
+        // otherwise fill the table with keys from before the leave, and
+        // new keys would share the overflow slot.
+        release_tracked(&shared);
         shared.running.store(false, Ordering::Relaxed);
+        publish_metrics(&shared);
     }
     let now = epoch.elapsed().as_nanos() as u64;
     let actions = node.leave(now).to_vec();
@@ -363,8 +368,10 @@ pub(crate) async fn watch(
     };
     if error.is_panic() {
         hold_at_floor(&shared, &config);
+        release_tracked(&shared);
     }
     shared.running.store(false, Ordering::Relaxed);
+    publish_metrics(&shared);
 }
 
 // Every key to the floor `R × β / N`, the part of the limit a cluster
@@ -396,6 +403,15 @@ fn hold_at_floor(shared: &Shared, config: &rateguard_core::limiter::Config) {
         .table
         .for_each_free(|slot| slot.gcra.set_quota(strictest, now));
     shared.table.overflow().gcra.set_quota(strictest, now);
+}
+
+/// Frees every tracked slot onto the quota free slots carry now, and
+/// clears the overflow slot. After [`hold_at_floor`], that quota is the
+/// floor, so a key checked while draining starts there with a slot of its
+/// own.
+fn release_tracked(shared: &Shared) {
+    let quota = rateguard_core::gcra::Quota::unpack(shared.free_quota.load(Ordering::Relaxed));
+    shared.table.release_all(quota);
 }
 
 // One tick: attempts in, the core's round, quotas out (spec §5.3).
@@ -516,49 +532,67 @@ fn report(node: &Node, shared: &Shared, counts: Counts) {
     let mut report = shared.report();
     report.attempts += counts.attempts;
     report.last_round = node.last_round();
-    let stats = &mut report.stats;
-    stats.denied += counts.denied;
-    stats.overflowed += counts.overflowed;
-    stats.unknown_class += counts.unknown_class;
-    stats.shadow_denied += counts.shadow_denied;
-    let rejected = &mut stats.rejected_datagrams;
-    rejected.unsigned += counts.rejected.unsigned;
-    rejected.bad_tag += counts.rejected.bad_tag;
-    rejected.malformed += counts.rejected.malformed;
-    rejected.mismatched_records += counts.rejected.mismatched_records;
-    rejected.mismatched_salt += counts.rejected.mismatched_salt;
-    let listed = |keys: Vec<(u64, KeyRates)>| -> Vec<crate::stats::DeniedKey> {
-        keys.into_iter()
-            .map(|(key_hash, rates)| crate::stats::DeniedKey {
-                key_hash,
-                denied_per_sec: rates.denied_per_sec,
-                requests_per_sec: rates.requests_per_sec,
-                shadow_denied_per_sec: rates.shadow_denied_per_sec,
-            })
-            .collect()
-    };
-    stats.most_denied = listed(node.most_denied(shared.most_denied));
-    stats.most_shadow_denied = listed(node.most_shadow_denied(shared.most_denied));
-    stats.cluster_size = node.cluster_size();
-    stats.counted_size = node.counted_size();
-    stats.suspects = suspects;
-    stats.tracked_keys = node.limiter().tracked_keys();
-    stats.hot_keys = node.limiter().hot_keys();
-    stats.joining = held.joining;
-    stats.learning = held.learning;
-    stats.without_quorum = held.without_quorum;
-    stats.members_full = held.members_full;
-    stats.identity_conflicts = node.identity_conflicts();
-    stats.members_refused = node.members_refused();
+    {
+        let stats = &mut report.stats;
+        stats.denied += counts.denied;
+        stats.overflowed += counts.overflowed;
+        stats.unknown_class += counts.unknown_class;
+        stats.shadow_denied += counts.shadow_denied;
+        let rejected = &mut stats.rejected_datagrams;
+        rejected.unsigned += counts.rejected.unsigned;
+        rejected.bad_tag += counts.rejected.bad_tag;
+        rejected.malformed += counts.rejected.malformed;
+        rejected.mismatched_records += counts.rejected.mismatched_records;
+        rejected.mismatched_salt += counts.rejected.mismatched_salt;
+        let listed = |keys: Vec<(u64, KeyRates)>| -> Vec<crate::stats::DeniedKey> {
+            keys.into_iter()
+                .map(|(key_hash, rates)| crate::stats::DeniedKey {
+                    key_hash,
+                    denied_per_sec: rates.denied_per_sec,
+                    requests_per_sec: rates.requests_per_sec,
+                    shadow_denied_per_sec: rates.shadow_denied_per_sec,
+                })
+                .collect()
+        };
+        stats.most_denied = listed(node.most_denied(shared.most_denied));
+        stats.most_shadow_denied = listed(node.most_shadow_denied(shared.most_denied));
+        stats.cluster_size = node.cluster_size();
+        stats.counted_size = node.counted_size();
+        stats.suspects = suspects;
+        stats.tracked_keys = node.limiter().tracked_keys();
+        stats.hot_keys = node.limiter().hot_keys();
+        stats.joining = held.joining;
+        stats.learning = held.learning;
+        stats.without_quorum = held.without_quorum;
+        stats.members_full = held.members_full;
+        stats.identity_conflicts = node.identity_conflicts();
+        stats.members_refused = node.members_refused();
+    }
+    drop(report);
+    publish_metrics(shared);
+}
 
+/// Publishes [`Guard::stats`](crate::Guard::stats) through the metrics
+/// facade. Called from a tick and again when the node stops, so a dead
+/// task does not freeze the last healthy sample. A no-op without the
+/// `metrics` feature.
+fn publish_metrics(shared: &Shared) {
     #[cfg(feature = "metrics")]
     {
-        let mut stats = stats.clone();
+        let report = shared.report();
+        let mut stats = report.stats.clone();
         stats.admitted = report.attempts.saturating_sub(stats.denied);
-        stats.dry_run = shared.dry_run.load(Ordering::Relaxed);
         drop(report);
-        stats.gossip_auth = shared.auth().mode();
+        stats.dry_run = shared.dry_run.load(Ordering::Relaxed);
+        stats.running = shared.running.load(Ordering::Relaxed);
+        let auth = shared.auth();
+        stats.gossip_auth = auth.mode();
+        stats.gossip_secrets = u8::try_from(auth.secret_count()).unwrap_or(u8::MAX);
         crate::metrics::publish(&stats, &shared.metrics_label);
+    }
+    #[cfg(not(feature = "metrics"))]
+    {
+        let _ = shared;
     }
 }
 
@@ -718,6 +752,7 @@ mod tests {
             free_quota: std::sync::atomic::AtomicU64::new(free.pack()),
             auth: std::sync::RwLock::new(Arc::new(Auth::off())),
             salt: None,
+            secrets_at: std::sync::atomic::AtomicU64::new(0),
             #[cfg(feature = "metrics")]
             metrics_label: String::new(),
         })

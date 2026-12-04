@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::classes::{Classes, shadow_quota};
 use crate::config::Error;
-use crate::key::{KeySalt, class_hash, salted_hash_in};
+use crate::key::{KeySalt, class_hash, class_hash_bytes, salted_hash_bytes, salted_hash_in};
 use crate::key_limits::{KeyLimit, KeyLimits};
 use crate::limit::Limit;
 use crate::stats::{KeyStats, Report, Stats};
@@ -95,6 +95,9 @@ pub(crate) struct Shared {
     /// The salt of the key hashes, set at the start for good; its `Debug`
     /// shows none of it.
     pub salt: Option<KeySalt>,
+    /// Nanoseconds since [`epoch`](Self::epoch) when the current gossip
+    /// secrets were installed. 0 at the start: they were installed then.
+    pub secrets_at: AtomicU64,
     /// The `guard` label of the metrics: the address the node advertises.
     #[cfg(feature = "metrics")]
     pub metrics_label: String,
@@ -274,6 +277,66 @@ impl Guard {
         salted_hash_in(self.shared.salt.as_ref(), class, key)
     }
 
+    fn hash_bytes(&self, class: u64, key: &[u8]) -> u64 {
+        salted_hash_bytes(self.shared.salt.as_ref(), class, key)
+    }
+
+    /// The hash [`check_in_n_bytes`](Self::check_in_n_bytes) stores `key`
+    /// of the class `class` under. Valid UTF-8 matches
+    /// [`key_hash_in`](Self::key_hash_in).
+    pub fn key_hash_in_bytes(&self, class: &[u8], key: &[u8]) -> u64 {
+        let class = class_hash_bytes(class);
+        self.hash_bytes(class, key)
+    }
+
+    /// Like [`check_n`](Self::check_n), for the raw bytes of a key. Valid
+    /// UTF-8 is the same key as [`check_n`](Self::check_n) of that string.
+    /// Bytes that are not UTF-8 stay distinct instead of sharing the limit
+    /// of the replacement character.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_n_bytes(&self, key: &[u8], cost: u32) -> Result<Decision, Error> {
+        Ok(self.check_n_bytes_traced(key, cost)?.decision)
+    }
+
+    /// Like [`check_n_bytes`](Self::check_n_bytes), with what the shadow
+    /// would have decided.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_n_bytes_traced(&self, key: &[u8], cost: u32) -> Result<Checked, Error> {
+        self.check_hashed(0, self.hash_bytes(0, key), cost)
+    }
+
+    /// Like [`check_in_n`](Self::check_in_n), for the raw bytes of a class
+    /// name and a key.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_in_n_bytes(&self, class: &[u8], key: &[u8], cost: u32) -> Result<Decision, Error> {
+        Ok(self.check_in_n_bytes_traced(class, key, cost)?.decision)
+    }
+
+    /// Like [`check_in_n_bytes`](Self::check_in_n_bytes), with what the
+    /// shadow would have decided.
+    ///
+    /// # Errors
+    ///
+    /// As [`check_n`](Self::check_n).
+    pub fn check_in_n_bytes_traced(
+        &self,
+        class: &[u8],
+        key: &[u8],
+        cost: u32,
+    ) -> Result<Checked, Error> {
+        let class = class_hash_bytes(class);
+        self.check_hashed(class, self.hash_bytes(class, key), cost)
+    }
+
     fn check_hashed(&self, class: u64, key: u64, cost: u32) -> Result<Checked, Error> {
         if cost == 0 {
             return Err(Error::ZeroCost);
@@ -364,7 +427,14 @@ impl Guard {
         stats.running = self.is_running();
         stats.dry_run = shared.dry_run.load(Ordering::Relaxed);
         drop(report);
-        stats.gossip_auth = shared.auth().mode();
+        let auth = shared.auth();
+        stats.gossip_auth = auth.mode();
+        stats.gossip_secrets = u8::try_from(auth.secret_count()).unwrap_or(u8::MAX);
+        stats.secrets_age = Some(Duration::from_nanos(
+            shared
+                .now()
+                .saturating_sub(shared.secrets_at.load(Ordering::Relaxed)),
+        ));
         stats
     }
 
@@ -648,6 +718,9 @@ impl Guard {
             .auth
             .write()
             .unwrap_or_else(PoisonError::into_inner) = Arc::new(auth);
+        self.shared
+            .secrets_at
+            .store(self.shared.now(), Ordering::Relaxed);
         Ok(())
     }
 

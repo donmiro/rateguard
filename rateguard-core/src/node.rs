@@ -132,7 +132,7 @@ pub struct Node {
     last_now: Nanos,
     actions: Vec<Action>,
     peer_demand: PeerDemand,
-    round_number: u16,
+    round_number: u32,
     epoch: u32,
     own_demand: Vec<KeyDemand>,
     policy: PartitionPolicy,
@@ -2815,7 +2815,7 @@ mod tests {
         assert_ne!(epoch(1), epoch(2));
     }
 
-    fn reporting(from: u64, round: u16) -> Message {
+    fn reporting(from: u64, round: u32) -> Message {
         Message::Ping {
             seq: 7,
             updates: Vec::new(),
@@ -2982,7 +2982,7 @@ mod tests {
     fn rounds_with_peer(n: &mut Node, from: u64, to: u64, demand: Option<f32>) {
         for k in from..=to {
             if let Some(demand) = demand {
-                let mut report = reporting(1, k as u16);
+                let mut report = reporting(1, k as u32);
                 if let Message::Ping { demand: d, .. } = &mut report {
                     d[0].keys[0].demand = demand;
                 }
@@ -3173,7 +3173,7 @@ mod tests {
             for _ in 0..10 {
                 n.check(KEY, k * PERIOD - 1);
             }
-            let mut report = reporting(1, k as u16);
+            let mut report = reporting(1, k as u32);
             if let Message::Ping { demand, .. } = &mut report {
                 demand[0].keys[0].primary = primary;
             }

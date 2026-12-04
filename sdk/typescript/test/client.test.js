@@ -43,6 +43,14 @@ test("an allowed check", async (t) => {
   assert.deepEqual(sidecar.seen, [{ path: "/v1/check", body: { key: "tenant:42" } }]);
 });
 
+test("a non-json error page is named by its status", async (t) => {
+  const sidecar = await fake(t, () => ({}), { status: 404, raw: "<html>no</html>" });
+  const decision = await new Client({ url: sidecar.url, timeoutMs: ROOMY }).check("k");
+  assert.equal(decision.allowed, true);
+  assert.match(decision.error, /404/);
+  assert.doesNotMatch(decision.error, /not a decision/);
+});
+
 test("a denied check says when to retry", async (t) => {
   const sidecar = await fake(t, () => ({ allowed: false, retry_after_ms: 1500 }));
   const decision = await new Client({ url: sidecar.url, timeoutMs: ROOMY }).check("k");

@@ -576,6 +576,7 @@ fn start<T: crate::Transport>(
         free_quota: std::sync::atomic::AtomicU64::new(free_quota.pack()),
         auth: std::sync::RwLock::new(Arc::new(settings.auth)),
         salt: settings.salt,
+        secrets_at: std::sync::atomic::AtomicU64::new(0),
         #[cfg(feature = "metrics")]
         metrics_label: settings.advertise.to_string(),
     });

@@ -50,12 +50,18 @@ pub(crate) fn salt_fingerprint(salt: Option<&KeySalt>) -> u32 {
 }
 
 pub(crate) fn salted_hash_in(salt: Option<&KeySalt>, class: u64, key: &str) -> u64 {
+    salted_hash_bytes(salt, class, key.as_bytes())
+}
+
+/// [`salted_hash_in`] for the raw bytes of a key. Valid UTF-8 hashes as the
+/// string does, so a sidecar and `Guard::check` name one key the same way.
+pub(crate) fn salted_hash_bytes(salt: Option<&KeySalt>, class: u64, key: &[u8]) -> u64 {
     let Some(salt) = salt else {
-        return hash_in(class, key);
+        return off_reserved(xxh3_64_with_seed(key, class));
     };
     let mut hasher = SipHasher13::new_with_key(&salt.0);
     hasher.write(&class.to_le_bytes());
-    hasher.write(key.as_bytes());
+    hasher.write(key);
     off_reserved(hasher.finish())
 }
 
@@ -105,10 +111,16 @@ impl fmt::Debug for KeySalt {
 /// A class's name as the key table stores it: 0 for the default class,
 /// never 0 for another.
 pub(crate) fn class_hash(class: &str) -> u64 {
+    class_hash_bytes(class.as_bytes())
+}
+
+/// [`class_hash`] for the raw bytes of a name. Valid UTF-8 hashes as the
+/// string does.
+pub(crate) fn class_hash_bytes(class: &[u8]) -> u64 {
     if class.is_empty() {
         0
     } else {
-        xxh3_64(class.as_bytes()).max(1)
+        xxh3_64(class).max(1)
     }
 }
 

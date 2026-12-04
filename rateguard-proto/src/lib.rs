@@ -126,8 +126,11 @@ pub struct DemandReport {
     /// Drawn at random when `origin` starts. Rounds order the reports of one
     /// epoch only: a new epoch is the origin restarted, counting from 0.
     pub epoch: u32,
-    /// The origin's round the report was made in; wraps.
-    pub round: u16,
+    /// The origin's round the report was made in. A `u32`: the old `u16`
+    /// wrapped in about 3.6 hours, and a recording from the last quarter of
+    /// that circle looked newer than the live round. Values that fit in 16
+    /// bits encode as they did.
+    pub round: u32,
     /// Its hot keys, the whole set: a key left out has cooled.
     pub keys: Vec<KeyDemand>,
     /// Fingerprint of the key-hash salt, not the salt itself: 0 if unsalted.
@@ -356,7 +359,7 @@ mod tests {
             .map(|_| DemandReport {
                 origin: u64::MAX,
                 epoch: u32::MAX,
-                round: u16::MAX,
+                round: u32::MAX,
                 keys: vec![key(u64::MAX, f32::MAX); per_report],
                 salt_fp: u32::MAX,
             })
@@ -688,7 +691,7 @@ mod tests {
                 },
             );
             let keys = prop::collection::vec(key, 0..=MAX_DEMAND_KEYS / MAX_REPORTS);
-            (any::<u64>(), any::<u32>(), any::<u16>(), keys).prop_map(
+            (any::<u64>(), any::<u32>(), any::<u32>(), keys).prop_map(
                 |(origin, epoch, round, keys)| DemandReport {
                     origin,
                     epoch,

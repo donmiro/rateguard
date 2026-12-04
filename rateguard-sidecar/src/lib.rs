@@ -247,12 +247,17 @@ async fn check(State(app): State<App>, body: Bytes) -> Response {
     // Lossy, as the Go client is: two keys that differ only in their
     // surrogates share a limit, which is stricter, never looser. The same
     // for a class, which then is one of its own or the default's.
-    let key = String::from_utf8_lossy(&check.key);
+    // The raw bytes, not a lossy string: two keys that are not UTF-8 stay
+    // two keys. A valid UTF-8 key hashes as the string does. The lossy
+    // string is only the name shown for a denial.
+    let key_name = String::from_utf8_lossy(&check.key);
     let class_name = check.class.as_deref().map(String::from_utf8_lossy);
     let class = class_name.as_deref().unwrap_or("");
-    let checked = match &class_name {
-        Some(class) => app.guard.check_in_n_traced(class, &key, check.cost),
-        None => app.guard.check_n_traced(&key, check.cost),
+    let checked = match check.class.as_deref() {
+        Some(class) => app
+            .guard
+            .check_in_n_bytes_traced(class, &check.key, check.cost),
+        None => app.guard.check_n_bytes_traced(&check.key, check.cost),
     };
     let checked = match checked {
         Ok(checked) => checked,
@@ -281,12 +286,15 @@ async fn check(State(app): State<App>, body: Bytes) -> Response {
     let shadow_denied = matches!(checked.shadow, Some(Decision::Deny { .. }));
     let denied = matches!(checked.decision, Decision::Deny { .. });
     if shadow_denied || denied {
-        let hash = app.guard.key_hash_in(class, &key);
+        let hash = match check.class.as_deref() {
+            Some(raw) => app.guard.key_hash_in_bytes(raw, &check.key),
+            None => app.guard.key_hash_in_bytes(b"", &check.key),
+        };
         let mut named = app.denied.lock().unwrap_or_else(PoisonError::into_inner);
         if denied {
-            named.record(hash, class, &key);
+            named.record(hash, class, &key_name);
         } else {
-            named.record_shadow(hash, class, &key);
+            named.record_shadow(hash, class, &key_name);
         }
     }
     match checked.decision {
@@ -362,6 +370,8 @@ async fn stats(State(app): State<App>) -> Response {
         },
         "identity_conflicts": s.identity_conflicts,
         "members_refused": s.members_refused,
+        "gossip_secrets": s.gossip_secrets,
+        "secrets_age_ms": s.secrets_age.map(|d| d.as_millis() as u64),
     }))
     .into_response()
 }

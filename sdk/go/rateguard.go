@@ -34,6 +34,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultURL is where the sidecar listens unless told otherwise.
@@ -147,6 +148,40 @@ type checkRequest struct {
 	Cost  *uint32 `json:"cost,omitempty"`
 }
 
+// A valid UTF-8 key is a JSON string. Bytes that are not UTF-8 are a JSON
+// array, so two such keys do not collapse to U+FFFD and share a limit.
+func (r checkRequest) MarshalJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteString(`{"key":`)
+	writeJSONBytes(&buf, r.Key)
+	if r.Class != "" {
+		buf.WriteString(`,"class":`)
+		writeJSONBytes(&buf, r.Class)
+	}
+	if r.Cost != nil {
+		fmt.Fprintf(&buf, `,"cost":%d`, *r.Cost)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+func writeJSONBytes(buf *bytes.Buffer, s string) {
+	if utf8.ValidString(s) {
+		encoded, _ := json.Marshal(s)
+		buf.Write(encoded)
+		return
+	}
+	raw := []byte(s)
+	buf.WriteByte('[')
+	for i, b := range raw {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		fmt.Fprintf(buf, "%d", b)
+	}
+	buf.WriteByte(']')
+}
+
 type answer struct {
 	Allowed      *bool  `json:"allowed"`
 	RetryAfterMs *int64 `json:"retry_after_ms"`
@@ -154,7 +189,7 @@ type answer struct {
 }
 
 func (c *Client) check(ctx context.Context, body checkRequest) (Decision, error) {
-	payload, err := json.Marshal(body)
+	payload, err := body.MarshalJSON()
 	if err != nil {
 		return c.onError, err
 	}

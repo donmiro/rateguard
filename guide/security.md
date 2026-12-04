@@ -52,11 +52,10 @@ What this does not protect against:
   earlier run does not remove a node that restarted in a later second.
   A restart in the same second can still be removed until it refutes.
   A replayed demand report
-  makes a node only stricter, never looser, with one exception: a recording
-  0.75 to 1 of a round circle old (the round is a `u16`, so about 2.7 to
-  3.6 hours at the default 200 ms period) can lower a peer's demand for one
-  gap between its reports, about N/2 rounds. Closing that takes a wider
-  round on the wire. A reordered datagram may make a node stricter for one
+  makes a node only stricter, never looser. The round is a `u32`, so a
+  recording has to be about 27 years old, at the default 200 ms period,
+  before serial-number comparison could mistake it for a newer one. A
+  reordered datagram may make a node stricter for one
   stale window. A ping's reply must match the probe in flight, and a
   probe's sequence number starts at random, so a recorded reply cannot
   match a probe of a later run. Guarding against replay in full would take

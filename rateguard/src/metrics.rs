@@ -69,6 +69,8 @@ pub(crate) fn publish(stats: &Stats, guard: &str) {
         ("rateguard_tracked_keys", stats.tracked_keys as f64),
         ("rateguard_hot_keys", stats.hot_keys as f64),
         ("rateguard_dry_run", flag(stats.dry_run)),
+        ("rateguard_running", flag(stats.running)),
+        ("rateguard_gossip_secrets", stats.gossip_secrets as f64),
     ];
     for (name, value) in gauges {
         metrics::gauge!(name, std::slice::from_ref(&label)).set(value);

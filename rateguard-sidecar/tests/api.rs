@@ -110,6 +110,21 @@ async fn a_cost_spends_units_and_an_impossible_one_is_denied_without_spending() 
 }
 
 #[tokio::test]
+async fn two_keys_that_are_not_utf8_do_not_share_a_limit() {
+    let guard = guard();
+    let router = router(&guard, false);
+    let mut admitted = [0, 0];
+    for (i, key) in [[255, 1], [255, 2]].into_iter().enumerate() {
+        for _ in 0..5 {
+            if check(&router, json!({"key": key})).await["allowed"] == true {
+                admitted[i] += 1;
+            }
+        }
+    }
+    assert_eq!(admitted, [3, 3], "each key gets the burst of 3");
+}
+
+#[tokio::test]
 async fn a_malformed_check_is_a_bad_request() {
     let guard = guard();
     let router = router(&guard, false);

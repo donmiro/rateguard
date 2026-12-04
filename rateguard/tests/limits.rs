@@ -109,3 +109,29 @@ async fn a_cost_spends_that_many_of_the_burst_and_an_impossible_one_spends_none(
         .count();
     assert_eq!(admitted, 50, "the refused cost took none of the burst");
 }
+
+#[tokio::test]
+async fn leaving_frees_the_key_table_for_the_keys_that_drain() {
+    let guard = Guard::builder()
+        .bind("127.0.0.1:0")
+        .limit(1_000)
+        .burst(2)
+        .hot_keys(1)
+        .tracked_keys(8)
+        .insecure_gossip(true)
+        .spawn()
+        .unwrap();
+    for i in 0..16 {
+        assert!(guard.check(&format!("old{i}")).is_allowed());
+    }
+    guard.leave().await;
+    let admitted: usize = (0..16)
+        .map(|i| {
+            (0..4)
+                .filter(|_| guard.check(&format!("new{i}")).is_allowed())
+                .count()
+        })
+        .sum();
+    // One burst each. Sharing the one overflow slot would admit about two.
+    assert!(admitted >= 16, "{admitted}");
+}

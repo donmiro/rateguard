@@ -105,6 +105,13 @@ pub struct Stats {
     /// means a cluster bigger than the cap, or a stranger flooding the
     /// gossip with made-up members.
     pub members_refused: u64,
+    /// Gossip secrets loaded: 0 when unsigned, 1, or 2 while a rotation
+    /// accepts both. The step a pod is on, without the secret.
+    pub gossip_secrets: u8,
+    /// How long the current secrets have been loaded. Set by
+    /// [`Guard::stats`](crate::Guard::stats) from the clock, so a reload
+    /// that has reached this pod shows a small age.
+    pub secrets_age: Option<Duration>,
 }
 
 /// Datagrams refused since the node started; see

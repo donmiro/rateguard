@@ -153,6 +153,12 @@ impl Auth {
         }
     }
 
+    /// How many secrets are loaded: 0 when unsigned, 1, or 2 during a
+    /// rotation. Never the secrets.
+    pub fn secret_count(&self) -> usize {
+        self.macs.len()
+    }
+
     /// The mode.
     pub fn mode(&self) -> GossipAuth {
         self.mode
@@ -399,7 +405,7 @@ mod tests {
             demand: vec![DemandReport {
                 origin: u64::MAX,
                 epoch: u32::MAX,
-                round: u16::MAX,
+                round: u32::MAX,
                 keys: vec![
                     KeyDemand {
                         key_hash: u64::MAX,

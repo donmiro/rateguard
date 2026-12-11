@@ -7,7 +7,7 @@ the sidecars find each other and share the limit, as `rateguard` does in a
 Rust process.
 
 ```sh
-cargo install rateguard-sidecar   # or: docker pull ghcr.io/donmiro/rateguard-sidecar:0.8
+cargo install rateguard-sidecar   # or: docker pull ghcr.io/donmiro/rateguard-sidecar:0.9
 
 rateguard-sidecar --limit 1000 \
   --bind 0.0.0.0:7946 --advertise 10.0.0.3:7946 \
@@ -272,10 +272,10 @@ the commands in its header, probes and Prometheus on `--metrics-listen`.
 The image, for amd64 and arm64, is published with every release:
 
 ```sh
-docker pull ghcr.io/donmiro/rateguard-sidecar:0.8
+docker pull ghcr.io/donmiro/rateguard-sidecar:0.9
 ```
 
-Tags are the version (`0.8.0`), the minor version (`0.8`, the latest
+Tags are the version (`0.9.0`), the minor version (`0.9`, the latest
 patch) and `latest`. To build it yourself, from the repository root:
 
 ```sh

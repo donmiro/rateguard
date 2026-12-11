@@ -19,7 +19,7 @@
 # see ../kubernetes.yaml.
 
 x-sidecar: &sidecar
-  image: ghcr.io/donmiro/rateguard-sidecar:0.8
+  image: ghcr.io/donmiro/rateguard-sidecar:0.9
   # Without the published image, compose builds it from this repository.
   build:
     context: ../../..

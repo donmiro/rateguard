@@ -155,7 +155,7 @@ curl -s -X POST -d '{"key": "tenant:42"}' http://127.0.0.1:7947/v1/check
 ```
 
 It is on crates.io (`cargo install rateguard-sidecar`) and an image,
-`ghcr.io/donmiro/rateguard-sidecar:0.8`, for amd64 and arm64.
+`ghcr.io/donmiro/rateguard-sidecar:0.9`, for amd64 and arm64.
 
 ```python
 from rateguard_client import Client  # pip install rateguard-client

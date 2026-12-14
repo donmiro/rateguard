@@ -158,7 +158,9 @@ func TestLiveAdmin(t *testing.T) {
 
 	t.Run("a key limit lets its key past the default", func(t *testing.T) {
 		key := fmt.Sprintf("go-live-own-%d", os.Getpid())
-		if err := c.SetKeyLimits(ctx, []KeyLimit{OwnLimit("", key, PerSecond(1).WithBurst(4))}); err != nil {
+		// One node gives a new key half the burst. 8 leaves 4, past the
+		// default burst of 2.
+		if err := c.SetKeyLimits(ctx, []KeyLimit{OwnLimit("", key, PerSecond(1).WithBurst(8))}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = c.SetKeyLimits(ctx, nil) })
@@ -174,7 +176,7 @@ func TestLiveAdmin(t *testing.T) {
 			t.Fatalf("decisions %v", allowed)
 		}
 		s := eventually(t, func() (*KeyStats, error) { return c.KeyStats(ctx, "", key) }, func(s *KeyStats) bool { return s != nil })
-		if s == nil || s.Limit != PerSecond(1).WithBurst(4) || s.Shadow != nil {
+		if s == nil || s.Limit != PerSecond(1).WithBurst(8) || s.Shadow != nil {
 			t.Fatalf("key stats %+v", s)
 		}
 		if s, err := c.KeyStats(ctx, "", fmt.Sprintf("go-live-never-%d", os.Getpid())); s != nil || err != nil {

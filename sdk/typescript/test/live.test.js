@@ -46,13 +46,15 @@ async function eventually(read, done) {
 liveTest("live: a key limit lets its key past the default", async (t) => {
   const client = new Client({ url: live, timeoutMs: ROOMY, adminTimeoutMs: ROOMY });
   const key = `js-live-own-${process.pid}`;
-  await client.setKeyLimits([{ key, limit: { per_second: 1, burst: 4 } }]);
+  // One node gives a new key half the burst. 8 leaves 4, past the
+  // default burst of 2.
+  await client.setKeyLimits([{ key, limit: { per_second: 1, burst: 8 } }]);
   t.after(() => client.setKeyLimits([]));
   const allowed = [];
   for (let i = 0; i < 5; i++) allowed.push((await client.check(key)).allowed);
   assert.deepEqual(allowed, [true, true, true, true, false]);
   const stats = await eventually(() => client.keyStats(key), (s) => s !== null);
-  assert.deepEqual(stats.limit, { per_second: 1, burst: 4 });
+  assert.deepEqual(stats.limit, { per_second: 1, burst: 8 });
   assert.equal(stats.shadow, null);
   assert.equal(await client.keyStats(`js-live-never-${process.pid}`), null);
 });

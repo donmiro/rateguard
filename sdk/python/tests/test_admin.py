@@ -137,12 +137,14 @@ class LiveAdminTest(unittest.TestCase):
 
     def test_a_key_limit_lets_its_key_past_the_default(self):
         key = f"py-live-own-{os.getpid()}"
-        self.client.set_key_limits([{"key": key, "limit": {"per_second": 1, "burst": 4}}])
+        # One node gives a new key half the burst. 8 leaves 4, past the
+        # default burst of 2.
+        self.client.set_key_limits([{"key": key, "limit": {"per_second": 1, "burst": 8}}])
         self.addCleanup(self.client.set_key_limits, [])
         decisions = [self.client.check(key).allowed for _ in range(5)]
         self.assertEqual(decisions, [True, True, True, True, False])
         stats = eventually(lambda: self.client.key_stats(key), lambda s: s is not None)
-        self.assertEqual(stats["limit"], {"per_second": 1, "burst": 4})
+        self.assertEqual(stats["limit"], {"per_second": 1, "burst": 8})
         self.assertIsNone(stats["shadow"])
         self.assertIsNone(self.client.key_stats(f"py-live-never-{os.getpid()}"))
 

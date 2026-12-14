@@ -64,7 +64,8 @@ async fn send(svc: &mut Svc, tenant: Option<&str>) -> Response<String> {
 #[tokio::test]
 async fn requests_over_the_limit_get_429_with_retry_after() {
     let mut svc = service(guard(100, 3));
-    for _ in 0..3 {
+    // One node gives a new key half of 3, which rounds up to 2.
+    for _ in 0..2 {
         let res = send(&mut svc, Some("42")).await;
         assert_eq!(res.status(), StatusCode::OK);
         assert_eq!(res.body(), "served");

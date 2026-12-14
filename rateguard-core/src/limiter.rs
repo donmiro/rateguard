@@ -27,14 +27,16 @@ const SILENT_DEMAND: f64 = 1e-3;
 /// their ratios mean something.
 const DENIAL_TIME_CONSTANT: Nanos = 10_000_000_000;
 
-/// One key's limit: R, the cluster-wide rate, and the burst one node may
-/// admit back to back.
+/// One key's limit: R, the cluster-wide rate, and the burst the cluster may
+/// admit back to back. A node holding a share `s` of R admits
+/// `burst × s / R` of them, rounded to the nearest, and at least 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limit {
     /// R, in requests per second, across the whole cluster. Fractional: a
     /// limit of 1 an hour is `1.0 / 3600.0`. Finite and above zero.
     pub rate: f64,
-    /// How many requests the key may get back to back on one node.
+    /// How many requests the cluster may admit back to back, split across
+    /// the nodes as the rate is. At least 1 on a node, however small its share.
     pub burst: u32,
 }
 impl Limit {
@@ -55,7 +57,7 @@ impl Limit {
 /// How one node enforces the limit; see the fields.
 pub struct Config {
     /// The cluster-wide limit R of a key given none of its own, and the
-    /// burst such a key may get back to back on one node.
+    /// burst the cluster may admit back to back on that key.
     pub limit: Limit,
     /// α, in (0, 1]: the part of the per-node rate a cold key gets, and the
     /// threshold at which it turns hot.
@@ -63,8 +65,8 @@ pub struct Config {
     /// β, in [0, 1]: the part of a hot key's limit split evenly among the
     /// nodes as a floor, so that a node with no demand yet can admit its
     /// first requests. The rest follows demand. A share, however small,
-    /// zero included, still lets `burst` through on every node: that is the
-    /// `R + N × burst` of every bound.
+    /// zero included, still lets one request through: the burst is split
+    /// with the rate, and the floor of that split is 1.
     pub floor_factor: f64,
     /// How long a hot key stays hot after its demand drops below the
     /// threshold.
@@ -291,6 +293,14 @@ impl Limiter {
         let units = u64::from(cost);
         state.demand.record_attempts(units);
         state.requests.record_attempts(units);
+        // Above the share this node holds, not the fleet burst: the share
+        // can grow, so this is a denial, not a cost that can never fit.
+        if cost > state.gcra.quota().max_cost() {
+            state.denials.record_attempts(units);
+            return Decision::Deny {
+                retry_at: now.saturating_add(1),
+            };
+        }
         let decision = state.gcra.check_n(now, cost);
         if decision != Decision::Allow {
             state.denials.record_attempts(units);
@@ -347,9 +357,10 @@ impl Limiter {
         };
         shadow.validate();
         let state = self.keys.get_mut(&key).expect("just checked");
-        let wanted = quota_for(
-            state.applied.rate_per_sec() * shadow.rate / limit.rate,
-            shadow.burst,
+        let rate = state.applied.rate_per_sec() * shadow.rate / limit.rate;
+        let wanted = Quota::per_second(
+            rate,
+            crate::allocation::burst_share(rate, shadow.rate, shadow.burst),
         );
         let gcra = self.shadows.entry(key).or_insert_with(|| Gcra::new(wanted));
         if gcra.quota() != wanted {
@@ -502,20 +513,18 @@ impl Limiter {
                 || state.demand.has_pending()
         });
         for (&key, state) in keys.iter_mut() {
-            let (limit, burst) = (state.limit.rate, state.limit.burst);
+            let limit = state.limit;
+            let rate = limit.rate;
             let wanted = if hot_set.is_hot(key) {
-                quota_for(
-                    share(key, state.demand.rate(), limit).min(limit * cap),
-                    burst,
-                )
+                quota_for(share(key, state.demand.rate(), rate).min(rate * cap), limit)
             } else if elsewhere(key, state) {
                 // A key a peer holds hot, with no room for it here: that
                 // peer takes all of the limit but the floors, so the floor
                 // is all there is.
-                let floor = limit * beta / n;
-                quota_for(floor.min(limit / n * alpha).min(limit * cap), burst)
+                let floor = rate * beta / n;
+                quota_for(floor.min(rate / n * alpha).min(rate * cap), limit)
             } else {
-                quota_for((limit / n * alpha).min(limit * cap), burst)
+                quota_for((rate / n * alpha).min(rate * cap), limit)
             };
             if state.applied != wanted {
                 state.gcra.set_quota(wanted, now);
@@ -646,12 +655,15 @@ impl Limiter {
 
     fn cold_quota(&self, limit: Limit, cluster_size: usize) -> Quota {
         assert!(cluster_size > 0, "cluster_size must be > 0");
-        quota_for(limit.rate * self.new_key_factor(cluster_size), limit.burst)
+        quota_for(limit.rate * self.new_key_factor(cluster_size), limit)
     }
 }
 
-fn quota_for(rate_per_sec: f64, burst: u32) -> Quota {
-    Quota::per_second(rate_per_sec, burst)
+fn quota_for(rate_per_sec: f64, limit: Limit) -> Quota {
+    Quota::per_second(
+        rate_per_sec,
+        crate::allocation::burst_share(rate_per_sec, limit.rate, limit.burst),
+    )
 }
 
 #[cfg(test)]
@@ -809,7 +821,8 @@ mod tests {
         l.tick(0, N);
         // α × 200 / 5, not α × 1000 / 5.
         assert_eq!(quota_rate(&l, KEY), 20.0);
-        assert_eq!(l.quota(KEY).unwrap().burst(), 4);
+        // 4 × 20 / 200 = 0.4, and 20 a second keeps one interval of slack.
+        assert_eq!(l.quota(KEY).unwrap().burst(), 2);
         assert_eq!(l.limit(KEY), Some(PRO));
     }
 
@@ -928,7 +941,7 @@ mod tests {
             let allowed = (0..2 * burst)
                 .filter(|_| l.check(KEY, 0, N) == Decision::Allow)
                 .count();
-            assert!(allowed <= burst as usize, "{allowed} of burst {burst}");
+            assert_eq!(allowed, 1, "{allowed} of a share with no rate");
         }
     }
 
@@ -948,7 +961,8 @@ mod tests {
         let allowed = (0..20_000)
             .filter(|_| l.check(KEY, 0, 40) == Decision::Allow)
             .count();
-        assert!(allowed <= 10_000, "{allowed}");
+        // The cap is β / 40 of the rate, so 10_000 × 0.05 / 40 = 12.5 of the burst.
+        assert_eq!(allowed, 13, "{allowed}");
     }
 
     #[test]
@@ -1036,13 +1050,9 @@ mod tests {
     #[test]
     fn cold_key_is_held_to_its_alpha_share() {
         let mut l = limiter();
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(KEY, 0, N), Decision::Allow);
-        }
-        let Decision::Deny { retry_at } = l.check(KEY, 0, N) else {
-            panic!("burst must be exhausted");
-        };
-        assert_eq!(retry_at, 10_000_000);
+        // α × R / N = 100 a second, and the same fraction of the burst of 10.
+        assert_eq!(l.new_key_quota(config().limit, N).burst(), 2);
+        assert_eq!(denied_after(&mut l, KEY, 0, N), 10_000_000);
     }
 
     #[test]
@@ -1101,13 +1111,11 @@ mod tests {
         assert!(!primary, "hot only because a peer holds it so");
 
         let t = 2 * ONE_SEC;
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(KEY, t, N), Decision::Allow);
-        }
-        let Decision::Deny { retry_at } = l.check(KEY, t, N) else {
-            panic!("burst must be exhausted");
-        };
-        assert_eq!(retry_at - t, 4_000_000, "the share, not the cold 100");
+        assert_eq!(
+            denied_after(&mut l, KEY, t, N),
+            4_000_000,
+            "the share, not the cold 100"
+        );
     }
 
     // The hot node takes all of the limit but the peers' floors. A key it
@@ -1182,14 +1190,22 @@ mod tests {
         assert_eq!(l.tracked_keys(), 0, "reclaimed as before");
     }
 
-    fn interval_at(l: &mut Limiter, key: u64, t: Nanos) -> Nanos {
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(key, t, N), Decision::Allow);
+    // Admits the key's own burst, then the wait until the next request:
+    // one emission interval. The burst is the node's share, not the fleet's.
+    fn denied_after(l: &mut Limiter, key: u64, t: Nanos, cluster: usize) -> Nanos {
+        assert_eq!(l.check(key, t, cluster), Decision::Allow);
+        let burst = l.quota(key).expect("the check tracked the key").burst();
+        for _ in 1..burst {
+            assert_eq!(l.check(key, t, cluster), Decision::Allow, "burst {burst}");
         }
-        let Decision::Deny { retry_at } = l.check(key, t, N) else {
-            panic!("burst must be exhausted");
-        };
-        retry_at - t
+        match l.check(key, t, cluster) {
+            Decision::Deny { retry_at } => retry_at - t,
+            Decision::Allow => panic!("burst {burst} must be exhausted"),
+        }
+    }
+
+    fn interval_at(l: &mut Limiter, key: u64, t: Nanos) -> Nanos {
+        denied_after(l, key, t, N)
     }
 
     #[test]
@@ -1241,13 +1257,14 @@ mod tests {
         let mut l = limiter();
         assert_eq!(
             l.new_key_quota(config().limit, N),
-            Quota::new(100, config().limit.burst),
-            "α × R / N"
+            Quota::new(100, 2),
+            "α × R / N, and one interval of slack at 100 a second"
         );
         l.set_cap(Some(0.02)); // 20 of R = 1000
         assert_eq!(
             l.new_key_quota(config().limit, N),
-            Quota::new(20, config().limit.burst)
+            Quota::new(20, 2),
+            "20 a second still keeps one interval of slack"
         );
         assert_eq!(l.quota(KEY), None, "not tracked");
     }
@@ -1288,14 +1305,26 @@ mod tests {
         assert_eq!(asked[0].0, KEY);
         assert!(asked[0].1 > 100.0, "with its own demand: {}", asked[0].1);
 
-        let t = 3 * ONE_SEC;
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(KEY, t, N), Decision::Allow);
-        }
-        let Decision::Deny { retry_at } = l.check(KEY, t, N) else {
-            panic!("burst must be exhausted");
-        };
-        assert_eq!(retry_at - t, 4_000_000, "250 per second");
+        assert_eq!(
+            denied_after(&mut l, KEY, 3 * ONE_SEC, N),
+            4_000_000,
+            "250 per second"
+        );
+    }
+
+    // 250 of 1000 is a quarter of the rate, so a quarter of the burst of 10.
+    #[test]
+    fn a_hot_key_s_burst_is_its_share_of_the_fleet_burst() {
+        let mut l = limiter();
+        drive_until_hot(&mut l);
+        l.tick_with_shares(2 * ONE_SEC, N, |_| false, |_, _, _| 250.0);
+        assert_eq!(l.quota(KEY).unwrap().burst(), 3, "round(10 × 250 / 1000)");
+        l.tick_with_shares(3 * ONE_SEC, N, |_| false, |_, _, _| 0.5);
+        assert_eq!(
+            l.quota(KEY).unwrap().burst(),
+            1,
+            "under one a second, one request"
+        );
     }
 
     #[test]
@@ -1303,14 +1332,7 @@ mod tests {
         let mut l = limiter();
         drive_until_hot(&mut l);
 
-        let t = 100 * ONE_SEC;
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(KEY, t, N), Decision::Allow);
-        }
-        let Decision::Deny { retry_at } = l.check(KEY, t, N) else {
-            panic!("burst must be exhausted");
-        };
-        assert_eq!(retry_at - t, 5_000_000);
+        assert_eq!(denied_after(&mut l, KEY, 100 * ONE_SEC, N), 5_000_000);
     }
 
     #[test]
@@ -1446,14 +1468,7 @@ mod tests {
         l.tick(ONE_SEC, N);
 
         l.tick(2 * ONE_SEC, 2);
-        let t = 3 * ONE_SEC;
-        for _ in 0..config().limit.burst {
-            assert_eq!(l.check(KEY, t, 2), Decision::Allow);
-        }
-        let Decision::Deny { retry_at } = l.check(KEY, t, 2) else {
-            panic!("burst must be exhausted");
-        };
-        assert_eq!(retry_at - t, 4_000_000);
+        assert_eq!(denied_after(&mut l, KEY, 3 * ONE_SEC, 2), 4_000_000);
     }
 
     // The rateguard runtime's sync: every slot's tally recorded at `now`,
@@ -1484,7 +1499,14 @@ mod tests {
 
     #[test]
     fn a_cost_is_counted_in_units_and_spends_that_much_of_the_burst() {
-        let mut l = limiter();
+        // Cold share is α / N = 0.1, so a burst of 70 leaves 7 for a new key.
+        let mut l = Limiter::new(Config {
+            limit: Limit {
+                rate: 1000.0,
+                burst: 70,
+            },
+            ..config()
+        });
         l.tick(0, N);
         assert_eq!(l.check_n(KEY, 0, N, 7), Decision::Allow);
         assert!(matches!(l.check_n(KEY, 0, N, 7), Decision::Deny { .. }));

@@ -7,6 +7,16 @@ follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The burst is a budget of the fleet, split across instances in the same
+  fraction as the rate. Each instance keeps at least 1, and at least 2
+  when it serves a request a second or more. A fleet admits at most the
+  burst plus two requests on every other instance above the steady rate,
+  where it used to admit `R + N × burst`. A check whose cost is above the
+  share this instance holds is `Error::CostAboveBurst`. The wire format
+  is unchanged.
+
 ### Added
 
 - A logo, in `assets/logo`, on the README and in the crates' documentation.

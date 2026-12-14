@@ -49,14 +49,14 @@ async fn the_background_task_publishes_counts_and_state() {
         .spawn()
         .unwrap();
     let admitted = (0..8).filter(|_| guard.check("k").is_allowed()).count();
-    assert_eq!(admitted, 5);
+    assert_eq!(admitted, 3, "half of the burst of 5, rounded up");
     // One datagram that is no message, for a refusal to count.
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     socket.send_to(&[0xff; 40], ("127.0.0.1", port)).unwrap();
 
     let wanted = [
-        ("rateguard_checks_total", vec![("decision", "allow")], 5.0),
-        ("rateguard_checks_total", vec![("decision", "deny")], 3.0),
+        ("rateguard_checks_total", vec![("decision", "allow")], 3.0),
+        ("rateguard_checks_total", vec![("decision", "deny")], 5.0),
         ("rateguard_overflowed_total", vec![], 0.0),
         ("rateguard_unknown_class_total", vec![], 0.0),
         ("rateguard_cluster_size", vec![], 1.0),

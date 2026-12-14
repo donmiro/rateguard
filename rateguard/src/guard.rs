@@ -122,7 +122,11 @@ impl Shared {
                 .with(|overrides| self.classes.limit_for(overrides, class, key))
         };
         let factor = f64::from_bits(self.fresh_factor.load(Ordering::Relaxed));
-        let main = gcra::Quota::per_second(limit.rate * factor, limit.burst);
+        let rate = limit.rate * factor;
+        let main = gcra::Quota::per_second(
+            rate,
+            rateguard_core::allocation::burst_share(rate, limit.rate, limit.burst),
+        );
         (main, shadow_quota(main, limit, shadow))
     }
 

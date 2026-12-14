@@ -22,8 +22,9 @@ pub struct Args {
     /// h: 100, 1000/min, 5000/h/10.
     #[arg(long, env = "RATEGUARD_LIMIT")]
     pub limit: LimitSpec,
-    /// Requests one instance may admit back to back, when the limit gives
-    /// none; a twentieth of the count by default.
+    /// Requests the fleet may admit back to back, split across the
+    /// sidecars, when the limit gives none; a twentieth of the count by
+    /// default.
     #[arg(long, env = "RATEGUARD_BURST")]
     pub burst: Option<u32>,
     /// A class of limits, as name=limit, the limit in the form of

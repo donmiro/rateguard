@@ -146,11 +146,12 @@ impl Builder {
         self
     }
 
-    /// How many requests a key may get back to back on one node, whichever
-    /// of [`limit`](Builder::limit) and [`default_limit`](Builder::default_limit)
-    /// set the limit, and in whatever order: it is applied on top of the
-    /// limit's own burst. Defaults to a twentieth of the count, and never
-    /// less than 1.
+    /// How many requests the fleet may admit back to back, whichever of
+    /// [`limit`](Builder::limit) and [`default_limit`](Builder::default_limit)
+    /// set the limit, and in whatever order: it replaces the limit's own
+    /// burst. Each instance gets its share of it, the same fraction as its
+    /// share of the rate, and at least 1. Defaults to a twentieth of the
+    /// count, and never less than 1.
     pub fn burst(mut self, burst: u32) -> Self {
         self.burst = Some(burst);
         self

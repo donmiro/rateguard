@@ -7,8 +7,9 @@ use rateguard_core::gcra::MAX_BURST;
 use crate::config::Error;
 
 /// A limit for each key of a class: a count of requests per second, minute
-/// or hour across the whole fleet, and the burst one instance may admit
-/// back to back on top of its share. See
+/// or hour across the whole fleet, and the burst the fleet may admit back
+/// to back. Each instance gets its share of that burst, the same fraction
+/// as its share of the rate, and at least 1. See
 /// [`Builder::class`](crate::Builder::class) and
 /// [`Guard::set_class`](crate::Guard::set_class).
 ///
@@ -75,8 +76,8 @@ impl Limit {
         Self::new(n, Period::Hour)
     }
 
-    /// The burst: requests one instance may admit back to back. `0` is
-    /// taken as 1.
+    /// The burst: requests the fleet may admit back to back. `0` is taken
+    /// as 1.
     pub fn burst(self, burst: u32) -> Self {
         Self {
             burst: burst.max(1),

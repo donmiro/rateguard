@@ -54,8 +54,10 @@ as before.
 
 `per_minute` is not a fixed window. The limit is smoothed: 1000 a minute is
 about 16.7 a second plus the burst, so a client that waits for the minute to
-begin and sends 1000 at once gets denials. The burst is per sidecar: a fleet
-of N admits up to N times the burst back to back.
+begin and sends 1000 at once gets denials. The burst is one for the fleet,
+split across the sidecars as the rate is, and at least 1 on each: a fleet
+admits up to the burst plus one request on every sidecar but one, back to
+back.
 
 An entry of `PUT /v1/key_limits` is the exception of one key: `class` is
 the class your service checks it in (`""` or left out for the default), and
@@ -94,7 +96,7 @@ Every flag is also a variable, for Kubernetes: `--limit` is
 | Flag | Default | Meaning |
 |---|---|---|
 | `--limit` | required | Requests per key in the default class, across the fleet, as `100`, `1000/min` or `5000/h`, with a burst after the unit if you like: `5000/h/10` |
-| `--burst` | `count / 20` | Requests one instance may admit back to back, when `--limit` gives none |
+| `--burst` | `count / 20` | Requests the fleet may admit back to back, split across the sidecars, when `--limit` gives none |
 | `--class name=limit` | none | A class of limits, its limit in the form of `--limit`: `pro=1000/min/50`, `free=10`; repeated, or comma-separated in `RATEGUARD_CLASSES` |
 | `--bind` | `0.0.0.0:7946` | UDP address for gossip |
 | `--advertise` | the bind address | Where the other instances reach this one; required with `0.0.0.0`. In Kubernetes, the pod IP |

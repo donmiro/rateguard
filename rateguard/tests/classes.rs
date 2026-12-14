@@ -1,6 +1,6 @@
 // Classes of limits in one Guard: check_in, classes changed on the fly,
-// and the keys denied most. On real UDP sockets, one node alone: a key
-// gets its class's burst at once, and its cold share, α × R, afterwards.
+// and the keys denied most. On real UDP sockets, one node alone: a new key
+// gets the cold share, α × R, and the same fraction of the class's burst.
 // The rates are low, a few dozen a second, so that what a key earns back
 // while a test checks it, slowly in a debug build on a busy machine, is
 // next to nothing next to its burst.
@@ -93,14 +93,22 @@ async fn classes_tell_the_limits_they_were_given() {
 #[tokio::test]
 async fn a_key_in_a_class_gets_the_class_s_burst() {
     let guard = guard();
-    assert_eq!(admitted_in(&guard, "pro", "k", 20), 5);
-    assert_eq!(admitted_in(&guard, "", "k", 100), 50, "the default class");
+    assert_eq!(
+        admitted_in(&guard, "pro", "k", 20),
+        3,
+        "half of 5, rounded up"
+    );
+    assert_eq!(
+        admitted_in(&guard, "", "k", 100),
+        25,
+        "half of the default burst"
+    );
 }
 
 #[tokio::test]
 async fn one_key_in_two_classes_is_two_keys() {
     let guard = guard();
-    assert_eq!(admitted_in(&guard, "pro", "k", 20), 5);
+    assert_eq!(admitted_in(&guard, "pro", "k", 20), 3);
     assert_eq!(admitted_in(&guard, "", "k", 20), 20, "untouched by pro");
 }
 
@@ -118,8 +126,8 @@ async fn an_unknown_class_takes_the_default_limit_and_is_counted() {
     let guard = guard();
     assert_eq!(
         admitted_in(&guard, "porr", "k", 100),
-        50,
-        "the default burst"
+        25,
+        "half of the default burst"
     );
     let stats = until(&guard, |s| s.unknown_class > 0).await;
     assert_eq!(stats.unknown_class, 100);
@@ -132,11 +140,15 @@ async fn a_class_set_on_the_fly_applies_to_new_keys_at_once() {
     clone
         .set_class("enterprise", Limit::per_second(20).burst(30))
         .unwrap();
-    assert_eq!(admitted_in(&guard, "enterprise", "k", 100), 30);
+    assert_eq!(admitted_in(&guard, "enterprise", "k", 100), 15);
     clone
         .set_class("pro", Limit::per_second(10).burst(9))
         .unwrap();
-    assert_eq!(admitted_in(&guard, "pro", "new", 20), 9);
+    assert_eq!(
+        admitted_in(&guard, "pro", "new", 20),
+        5,
+        "half of 9, rounded up"
+    );
 }
 
 #[tokio::test]
@@ -152,7 +164,7 @@ async fn a_class_changed_on_the_fly_reaches_known_keys_at_the_next_tick() {
 async fn a_removed_class_falls_back_to_the_default() {
     let guard = guard();
     guard.remove_class("pro");
-    assert_eq!(admitted_in(&guard, "pro", "k", 100), 50);
+    assert_eq!(admitted_in(&guard, "pro", "k", 100), 25);
     assert!(guard.classes().is_empty());
 }
 
@@ -160,7 +172,7 @@ async fn a_removed_class_falls_back_to_the_default() {
 async fn the_default_limit_changes_on_the_fly() {
     let guard = guard();
     guard.set_limit(Limit::per_second(40).burst(8)).unwrap();
-    assert_eq!(admitted_in(&guard, "", "k", 100), 8);
+    assert_eq!(admitted_in(&guard, "", "k", 100), 4);
 }
 
 #[tokio::test]
@@ -310,12 +322,17 @@ async fn the_builders_burst_applies_on_top_of_a_default_limit_in_any_order() {
             .default_limit(Limit::per_minute(600)),
     ] {
         let guard = guard.insecure_gossip(true).spawn().unwrap();
-        assert_eq!(admitted_in(&guard, "", "k", 100), 7);
+        assert_eq!(
+            admitted_in(&guard, "", "k", 100),
+            4,
+            "half of 7, rounded up"
+        );
     }
 }
 
-// 600 a minute is 10 a second, a burst of 30. A lone node is the whole
-// fleet and gets all of R, so it admits the burst, then 10 a second.
+// 600 a minute is 10 a second, a burst of 30. A new key on one node starts
+// at half of each. Once it holds the whole limit it takes the rest of the
+// burst, then 10 a second.
 #[tokio::test(start_paused = true)]
 async fn per_minute_holds_its_rate_on_one_node() {
     let guard = Guard::builder()
@@ -325,7 +342,10 @@ async fn per_minute_holds_its_rate_on_one_node() {
         .spawn()
         .unwrap();
     let mut admitted = admitted_in(&guard, "", "k", 100);
-    assert_eq!(admitted, 30, "the burst of a twentieth of 600");
+    assert_eq!(
+        admitted, 15,
+        "half of the burst, the cold share of one node"
+    );
     for _ in 0..200 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         admitted += admitted_in(&guard, "", "k", 1);
@@ -361,7 +381,9 @@ async fn a_key_limit_raises_one_key_only() {
         .unwrap();
     eventually(|| guard.share("vip") == Some(500.0)).await;
     assert_eq!(guard.share("other"), Some(5.0), "the others are untouched");
-    assert!(admitted_in(&guard, "", "vip", 150) > 100);
+    // α × 200 = 100 of the burst, and the rate on top if the wait took any.
+    let vip = admitted_in(&guard, "", "vip", 150);
+    assert!(vip >= 100, "{vip}");
     assert!(admitted_in(&guard, "", "other", 100) <= 10);
 }
 
@@ -375,7 +397,7 @@ async fn a_key_limit_keeps_the_key_s_debt() {
         .insecure_gossip(true)
         .spawn()
         .unwrap();
-    assert_eq!(admitted_in(&guard, "", "k", 20), 5);
+    assert_eq!(admitted_in(&guard, "", "k", 20), 3);
     let before = guard.share("k").unwrap();
     guard
         .set_key_limit("", "k", Limit::per_minute(120).burst(5))
@@ -390,9 +412,12 @@ async fn a_key_limit_keeps_the_key_s_debt() {
     // would admit the difference at once, rightly.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert!(guard.share("k").unwrap() > before, "the new limit applies");
+    // The configured burst is still 5. The key now holds more of the rate,
+    // so it holds more of that burst: the 2 it had not spent, and no more.
+    assert_eq!(admitted_in(&guard, "", "k", 10), 2);
     assert!(
         !guard.check("k").is_allowed(),
-        "the debt is carried, no fresh burst"
+        "the debt beyond the burst is carried"
     );
 }
 
@@ -414,7 +439,11 @@ async fn a_key_given_a_missing_class_takes_the_default_and_is_counted() {
     guard
         .set_key_limit("", "k", KeyLimit::class("nope"))
         .unwrap();
-    assert_eq!(admitted_in(&guard, "", "k", 100), 5, "the default burst");
+    assert_eq!(
+        admitted_in(&guard, "", "k", 100),
+        3,
+        "half of the default burst"
+    );
     let stats = until(&guard, |s| s.unknown_class > 0).await;
     assert_eq!(stats.unknown_class, 100);
 }
@@ -478,8 +507,8 @@ async fn a_new_key_with_a_key_limit_starts_at_it() {
     guard
         .set_key_limit("pro", "vip", Limit::per_second(100).burst(30))
         .unwrap();
-    assert_eq!(admitted_in(&guard, "pro", "vip", 100), 30);
-    assert_eq!(admitted_in(&guard, "pro", "plain", 100), 5);
+    assert_eq!(admitted_in(&guard, "pro", "vip", 100), 15);
+    assert_eq!(admitted_in(&guard, "pro", "plain", 100), 3);
 }
 
 #[tokio::test]

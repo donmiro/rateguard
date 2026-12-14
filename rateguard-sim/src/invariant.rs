@@ -186,6 +186,10 @@ impl Invariant for AdmissionWindow {
         // In floats: R is fractional now. The sums stay far below 2^53, so
         // a whole-number limit is still exact.
         let rate_part = self.limits as f64 * limit.rate * self.window as f64;
+        // Each node's burst is at most the fleet burst, so N of them is
+        // the cap. A healthy cluster uses far less: the burst is split
+        // with the rate. Shares can briefly sum to more than R while a
+        // node is still joining, which is why this cap is not that split.
         let burst_part = view.nodes.len() as f64 * limit.burst as f64 * ONE_SEC as f64;
 
         if admitted as f64 * ONE_SEC as f64 > rate_part + burst_part {
@@ -325,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn the_window_admits_the_rate_plus_one_burst_per_node() {
+    fn the_window_admits_the_rate_plus_the_fleet_burst() {
         let nodes = [Node::new(
             config(),
             SwimConfig::default(),

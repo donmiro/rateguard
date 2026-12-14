@@ -55,7 +55,8 @@ async fn check(router: &Router, body: Value) -> Value {
 async fn a_check_is_allowed_then_denied_with_a_retry_after() {
     let guard = guard();
     let router = router(&guard, false);
-    for _ in 0..3 {
+    // Half of the burst of 3, rounded up.
+    for _ in 0..2 {
         assert_eq!(
             check(&router, json!({"key": "k"})).await,
             json!({"allowed": true})
@@ -78,7 +79,7 @@ async fn a_check_may_name_its_class() {
             allowed += 1;
         }
     }
-    assert_eq!(allowed, 5, "pro's burst");
+    assert_eq!(allowed, 3, "half of pro's burst of 5, rounded up");
 }
 
 #[tokio::test]
@@ -106,7 +107,7 @@ async fn a_cost_spends_units_and_an_impossible_one_is_denied_without_spending() 
             admitted += 1;
         }
     }
-    assert_eq!(admitted, 3, "the refused cost took none of the burst of 3");
+    assert_eq!(admitted, 2, "half of the burst of 3, rounded up");
 }
 
 #[tokio::test]
@@ -121,7 +122,7 @@ async fn two_keys_that_are_not_utf8_do_not_share_a_limit() {
             }
         }
     }
-    assert_eq!(admitted, [3, 3], "each key gets the burst of 3");
+    assert_eq!(admitted, [2, 2], "each key gets half of the burst of 3");
 }
 
 #[tokio::test]
@@ -161,7 +162,7 @@ async fn a_key_with_a_lone_surrogate_is_limited_like_any_other() {
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         decisions.push(value["allowed"].as_bool().unwrap());
     }
-    assert_eq!(decisions, [true, true, true, false]);
+    assert_eq!(decisions, [true, true, false, false]);
 }
 
 #[tokio::test]
@@ -175,7 +176,7 @@ async fn stats_tell_what_was_decided() {
     loop {
         let (status, stats) = send(&router, "GET", "/v1/stats", None).await;
         assert_eq!(status, 200);
-        if stats["admitted"] == 3 && stats["denied"] == 2 {
+        if stats["admitted"] == 2 && stats["denied"] == 3 {
             assert_eq!(stats["cluster_size"], 1);
             assert_eq!(stats["running"], true);
             let denied = &stats["most_denied"];
@@ -415,8 +416,8 @@ async fn a_refused_default_limit_says_why_and_keeps_the_old_one() {
         assert_eq!(status, 400, "{bad}");
         assert!(body["error"].is_string(), "{body}");
     }
-    // Still 40 a second with a burst of 3.
-    for _ in 0..3 {
+    // Still 40 a second with a burst of 3, half of it for a new key.
+    for _ in 0..2 {
         assert_eq!(check(&router, json!({"key": "a"})).await["allowed"], true);
     }
     assert_eq!(check(&router, json!({"key": "a"})).await["allowed"], false);
@@ -811,8 +812,8 @@ async fn a_class_with_a_lone_surrogate_is_checked() {
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         decisions.push(value["allowed"].as_bool().unwrap());
     }
-    // An unknown class is the default class, whose burst is 3.
-    assert_eq!(decisions, [true, true, true, false]);
+    // An unknown class is the default class, half of whose burst of 3.
+    assert_eq!(decisions, [true, true, false, false]);
 }
 
 #[tokio::test]

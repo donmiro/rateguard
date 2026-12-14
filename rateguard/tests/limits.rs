@@ -88,18 +88,19 @@ async fn an_idle_key_whose_class_is_removed_takes_the_default() {
 #[tokio::test]
 async fn a_cost_spends_that_many_of_the_burst_and_an_impossible_one_spends_none() {
     let guard = guard();
-    assert!(guard.check_n("tokens", 30).unwrap().is_allowed());
-    assert!(guard.check_n("tokens", 20).unwrap().is_allowed());
+    // Alone, a new key holds α = 0.5 of the burst of 50.
+    assert!(guard.check_n("tokens", 15).unwrap().is_allowed());
+    assert!(guard.check_n("tokens", 10).unwrap().is_allowed());
     assert!(!guard.check_n("tokens", 1).unwrap().is_allowed());
     assert!(matches!(guard.check_n("tokens", 0), Err(Error::ZeroCost)));
 
-    let too_big = guard.check_n("other", 51).unwrap_err();
+    let too_big = guard.check_n("other", 26).unwrap_err();
     assert!(
         matches!(
             too_big,
             Error::CostAboveBurst {
-                cost: 51,
-                burst: 50
+                cost: 26,
+                burst: 25
             }
         ),
         "{too_big}"
@@ -107,7 +108,7 @@ async fn a_cost_spends_that_many_of_the_burst_and_an_impossible_one_spends_none(
     let admitted = (0..50)
         .filter(|_| guard.check("other").is_allowed())
         .count();
-    assert_eq!(admitted, 50, "the refused cost took none of the burst");
+    assert_eq!(admitted, 25, "the refused cost took none of the burst");
 }
 
 #[tokio::test]

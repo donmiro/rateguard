@@ -1707,11 +1707,13 @@ mod tests {
     }
 
     fn measured_interval_of(node: &mut Node, key: u64, now: Nanos) -> Nanos {
-        for _ in 0..config().limit.burst {
-            assert_eq!(node.check(key, now), Decision::Allow);
+        assert_eq!(node.check(key, now), Decision::Allow);
+        let burst = node.quota(key).expect("the check tracked the key").burst();
+        for _ in 1..burst {
+            assert_eq!(node.check(key, now), Decision::Allow, "burst {burst}");
         }
         let Decision::Deny { retry_at } = node.check(key, now) else {
-            panic!("burst must be exhausted");
+            panic!("burst {burst} must be exhausted");
         };
         retry_at - now
     }
@@ -3059,11 +3061,17 @@ mod tests {
     };
 
     fn rate_in(node: &mut Node, key: u64, limit: Limit, now: Nanos) -> f64 {
-        for _ in 0..limit.burst {
-            assert_eq!(node.check_in(key, limit, now), Decision::Allow);
+        assert_eq!(node.check_in(key, limit, now), Decision::Allow);
+        let burst = node.quota(key).expect("the check tracked the key").burst();
+        for _ in 1..burst {
+            assert_eq!(
+                node.check_in(key, limit, now),
+                Decision::Allow,
+                "burst {burst}"
+            );
         }
         let Decision::Deny { retry_at } = node.check_in(key, limit, now) else {
-            panic!("burst must be exhausted");
+            panic!("burst {burst} must be exhausted");
         };
         ONE_SEC as f64 / (retry_at - now) as f64
     }
@@ -3098,7 +3106,8 @@ mod tests {
 
     // The shadow's quota is the applied one scaled by the ratio of the two
     // limits: alone, a new key's is α × R = 500 of 1000, so a shadow of 100
-    // gets 50 a second, an interval of 20 ms, with its own burst of 2. The
+    // gets 50 a second, an interval of 20 ms, and its burst of 2: half would
+    // round to 1, and 50 a second keeps the extra interval of slack. The
     // decision is the limit's, whatever the shadow says.
     #[test]
     fn a_traced_check_tells_the_shadow_scaled_from_the_applied_quota() {
@@ -3519,7 +3528,7 @@ mod tests {
         let mut n = node();
         n.add_seed(PeerId::new(1), addr(1));
         // R × β over itself and its seed; the test config has β = 0.1.
-        assert_eq!(n.new_key_quota(), Quota::new(50, config().limit.burst));
+        assert_eq!(n.new_key_quota(), Quota::new(50, 2));
     }
 
     #[test]
@@ -3527,14 +3536,10 @@ mod tests {
         let mut n = node();
         n.expect_peers(true);
         // R × β over itself alone; the test config has β = 0.1.
-        assert_eq!(n.new_key_quota(), Quota::new(100, config().limit.burst));
+        assert_eq!(n.new_key_quota(), Quota::new(100, 2));
         n.add_seed(PeerId::new(1), addr(1));
         n.remove_seed(PeerId::new(1));
-        assert_eq!(
-            n.new_key_quota(),
-            Quota::new(100, config().limit.burst),
-            "still"
-        );
+        assert_eq!(n.new_key_quota(), Quota::new(100, 2), "still");
         n.expect_peers(false);
         assert_eq!(cold_rate_after_round(&mut n, 0), 500.0, "a fleet of one");
     }
@@ -3552,7 +3557,7 @@ mod tests {
         };
         deliver(&mut n, 5, answer, ONE_MS);
         n.handle(Event::Tick, PERIOD);
-        assert_ne!(n.new_key_quota(), Quota::new(100, config().limit.burst));
+        assert_ne!(n.new_key_quota(), Quota::new(100, 2));
     }
 
     #[test]
@@ -3563,7 +3568,7 @@ mod tests {
         n.remove_seed(PeerId::new(1));
         assert_eq!(n.address(PeerId::new(1)), None);
         // R × β over itself and the seed left.
-        assert_eq!(n.new_key_quota(), Quota::new(50, config().limit.burst));
+        assert_eq!(n.new_key_quota(), Quota::new(50, 2));
         n.remove_seed(PeerId::new(2));
         assert_eq!(cold_rate_after_round(&mut n, 0), 500.0, "alone again");
     }

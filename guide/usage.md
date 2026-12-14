@@ -111,15 +111,18 @@ are not `==`: a `Limit` keeps what it was given.
 
 `per_minute` is not a fixed window. The limit is smoothed, GCRA, not a counter
 that resets: "1000 a minute" is about 16.7 a second, plus the burst. A client
-that waits for the minute to begin and sends 1000 at once gets denials. And
-the burst is per instance: a fleet of N admits up to N times the burst back to
-back, which for a burst of thousands is a lot. Use burst for smoothing, not for
-quota; a daily or monthly quota that must never be exceeded wants a shared
-ledger, not this.
+that waits for the minute to begin and sends 1000 at once gets denials. The
+burst is one budget for the fleet, split across instances in the same
+fraction as the rate, and at least 1 on each. An instance serving at least
+one request a second keeps at least 2, one interval of slack. A fleet
+therefore admits up to the burst plus two requests on every other instance,
+not a full burst on each. Use burst for smoothing, not for a quota that must
+never be exceeded; a daily or monthly quota wants a shared ledger, not this.
 
 Slow rates are held at their rate, not rounded up: `per_hour(1)` on a fleet of
 40 is shared out as one an hour across the fleet, not cut short to a rate each
-instance can hold. As always, each instance also admits its burst on top.
+instance can hold. Each instance admits its share of the burst on top, at
+least one request.
 (A burst so long at so slow a rate that it spans over 292 years is cut short,
 the strict way.)
 
@@ -244,7 +247,7 @@ To check in a class, return it with the key, as a pair:
 | Option | Default | Meaning |
 |---|---|---|
 | `limit(rps)` | required | Requests per second per key, across the entire fleet; or `default_limit(limit)` for a `Limit` per second, minute or hour |
-| `burst(n)` | `limit / 20`, at least 1 | Requests one instance may admit back to back, on top of its share. Per instance: the fleet as a whole may admit `R` plus a burst on each. At most 4,194,303; `0` is taken as 1 |
+| `burst(n)` | `limit / 20`, at least 1 | Requests the fleet may admit back to back, split across instances as the rate is, and at least 1 on each. At most 4,194,303; `0` is taken as 1 |
 | `bind(addr)` | required | UDP address for gossip, as `ip:port` |
 | `advertise(addr)` | the `bind` address | Where the other instances reach this one; required when binding to `0.0.0.0` or `::`. In Kubernetes, the pod IP |
 | `seeds([..])` | `[]` | Peers to join through, as `ip:port` or `host:port`; any live member is enough. Names are looked up again while the node runs, so one name for the whole fleet, such as a Kubernetes headless service, keeps up with instances that come and go |

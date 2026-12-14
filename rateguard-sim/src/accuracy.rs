@@ -2,8 +2,8 @@
 //! the runtime ships with, measured, as a markdown table for guide/how-it-works.md.
 //!
 //! Five nodes, R = 1000 a second on one key, the other settings at their
-//! defaults: β = 0.05, 64 hot keys, 4096 tracked, a burst of R / 20 on each
-//! node. Seeds are fixed, so the table is the same on every run.
+//! defaults: β = 0.05, 64 hot keys, 4096 tracked, a burst of R / 20 for the
+//! fleet. Seeds are fixed, so the table is the same on every run.
 
 use rateguard_core::gcra::{Decision, Nanos};
 use rateguard_core::limiter::{Config, Limit};
@@ -552,11 +552,11 @@ pub fn per_minute(nodes: usize) -> PerMinute {
 /// The limits per minute as the guide's table.
 pub fn per_minute_markdown(lines: &[PerMinute]) -> String {
     let mut out = String::from(
-        "| R = 600 a minute, skewed | Bound, R + N × burst | Admitted, steady | Peak minute | Minutes over 1.01 R |\n\
+        "| R = 600 a minute, skewed | Bound, R + burst + (N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |\n\
          |---|---|---|---|---|\n",
     );
     for l in lines {
-        let bound = 1.0 + l.nodes as f64 * 30.0 / 600.0;
+        let bound = 1.0 + (30.0 + l.nodes as f64 - 1.0) / 600.0;
         out.push_str(&format!(
             "| {} nodes | {bound:.2} R | {:.2} R | {:.2} R | {} |\n",
             l.nodes, l.admitted, l.peak, l.minutes_over

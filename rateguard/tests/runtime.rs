@@ -46,10 +46,10 @@ async fn until_each_sees(guards: &[&Guard], size: usize) {
 }
 
 #[tokio::test]
-async fn a_lone_node_admits_one_burst_at_once() {
+async fn a_lone_node_admits_its_share_of_the_burst_at_once() {
     let guard = alone(100, 5);
     let allowed = (0..1000).filter(|_| guard.check("k").is_allowed()).count();
-    assert_eq!(allowed, 5);
+    assert_eq!(allowed, 3, "half of 5, the cold share, rounded up");
     let Decision::Deny { retry_after } = guard.check("k") else {
         panic!("over the burst");
     };
@@ -83,7 +83,7 @@ fn check_works_from_a_thread_outside_the_runtime() {
         std::thread::spawn(move || (0..10).filter(|_| guard.check("k").is_allowed()).count())
             .join()
             .unwrap();
-    assert_eq!(allowed, 3);
+    assert_eq!(allowed, 2, "half of 3, rounded up");
 }
 
 #[test]
@@ -144,7 +144,9 @@ async fn a_hung_network_does_not_touch_the_request_path() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let allowed = (0..100).filter(|_| guard.check("k").is_allowed()).count();
-    assert_eq!(allowed, 4);
+    // Waiting on a seed: the floor is a couple of requests a second, so the
+    // burst kept there is 2, not the fleet's 4.
+    assert_eq!(allowed, 2);
 }
 
 // The background task dying, whatever kills it: here the transport

@@ -126,8 +126,12 @@ async fn a_burst_flag_fills_in_only_where_the_limit_has_none() {
             .unwrap();
         (0..20).filter(|_| guard.check("k").is_allowed()).count()
     };
-    assert_eq!(admitted("100/h"), 7);
-    assert_eq!(admitted("100/h/3"), 3);
+    assert_eq!(
+        admitted("100/h"),
+        4,
+        "half of 7, the cold share, rounded up"
+    );
+    assert_eq!(admitted("100/h/3"), 2, "half of 3, rounded up");
 }
 
 #[test]

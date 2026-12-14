@@ -67,7 +67,11 @@ pub(crate) fn shadow_quota(
     shadow: Option<CoreLimit>,
 ) -> Option<Quota> {
     shadow.map(|shadow| {
-        Quota::per_second(main.rate_per_sec() * shadow.rate / limit.rate, shadow.burst)
+        let rate = main.rate_per_sec() * shadow.rate / limit.rate;
+        Quota::per_second(
+            rate,
+            rateguard_core::allocation::burst_share(rate, shadow.rate, shadow.burst),
+        )
     })
 }
 

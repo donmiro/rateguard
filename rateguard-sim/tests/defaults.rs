@@ -4,7 +4,8 @@
 // round; these check that nothing rests on that.
 //
 // R = 1000 over 5 nodes. The standard invariant checks every second of
-// every run: no key above R plus a burst per node.
+// every run: no key above R plus the fleet burst and one request on every
+// other node.
 
 use rateguard_core::gcra::{Decision, Nanos};
 use rateguard_core::limiter::{Config, Limit};
@@ -47,9 +48,11 @@ fn rate(s: &Sim<impl Link>, from: Nanos, until: Nanos, nodes: &[NodeIndex]) -> f
 
 const ALL: [NodeIndex; NODES] = [0, 1, 2, 3, 4];
 
-// R plus one burst per node, spread over a window of `secs`.
+// R plus the fleet burst and one request on every node but one, spread
+// over a window of `secs`.
 fn ceiling(secs: u64) -> f64 {
-    LIMIT + (NODES as f64 * defaults().limit.burst as f64) / secs as f64
+    let burst = defaults().limit.burst as f64;
+    LIMIT + (burst + NODES as f64 - 1.0) / secs as f64
 }
 
 fn assert_between(what: &str, rate: f64, low: f64, high: f64) {

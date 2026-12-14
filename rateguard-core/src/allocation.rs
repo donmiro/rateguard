@@ -42,6 +42,34 @@ pub fn share(view: View) -> f64 {
     }
 }
 
+/// How many requests one node may admit back to back.
+///
+/// `burst` is the fleet's. A node holding `share` of a limit of `limit`
+/// requests a second gets that same fraction, rounded to the nearest whole
+/// request, halves upward, and at least 1 so a single request still passes.
+/// A node serving at least one request a second keeps at least 2: one
+/// interval of slack, without which traffic that is not locked to the
+/// emission interval falls short of the rate. A share of the whole limit
+/// keeps the whole burst; a share above it, which a rising demand can
+/// report for one round, is cut back to it.
+pub fn burst_share(share: f64, limit: f64, burst: u32) -> u32 {
+    if burst <= 1 || !(share.is_finite() && limit.is_finite()) || limit <= 0.0 || share <= 0.0 {
+        return 1;
+    }
+    let scaled = burst as f64 * (share / limit);
+    let mut got = if !scaled.is_finite() || scaled >= burst as f64 {
+        burst
+    } else if scaled.round() < 1.0 {
+        1
+    } else {
+        scaled.round() as u32
+    };
+    if share >= 1.0 {
+        got = got.max(2);
+    }
+    got.clamp(1, burst)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +105,27 @@ mod tests {
     #[test]
     fn with_no_demand_anywhere_the_limit_is_split_evenly() {
         assert_eq!(share(view(0.0, 0.0)), 200.0);
+    }
+
+    #[test]
+    fn the_burst_is_the_same_fraction_of_the_fleet_burst_as_the_rate() {
+        assert_eq!(burst_share(250.0, 1000.0, 10), 3, "2.5 rounds upward");
+        assert_eq!(burst_share(200.0, 1000.0, 10), 2);
+        assert_eq!(burst_share(1000.0, 1000.0, 10), 10, "the whole share");
+        assert_eq!(
+            burst_share(1500.0, 1000.0, 10),
+            10,
+            "above the limit, cut back"
+        );
+        assert_eq!(
+            burst_share(1.0, 1000.0, 30),
+            2,
+            "one a second keeps a slack"
+        );
+        assert_eq!(burst_share(0.5, 1000.0, 30), 1, "slower than that, one");
+        assert_eq!(burst_share(0.0, 1000.0, 30), 1, "nothing still admits one");
+        let even: u32 = (0..5).map(|_| burst_share(200.0, 1000.0, 10)).sum();
+        assert_eq!(even, 10, "an even fleet sums to the burst");
     }
 
     mod properties {

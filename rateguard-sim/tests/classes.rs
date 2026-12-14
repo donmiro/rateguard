@@ -64,9 +64,10 @@ fn peak(s: &Sim<impl Link>, key: u64, from: Nanos, until: Nanos) -> f64 {
         .fold(0.0, f64::max)
 }
 
-// R plus a burst on each node, over a window of `secs`.
+// R plus the fleet burst and one request on every node but one, over a
+// window of `secs`.
 fn ceiling(limit: Limit, secs: u64) -> f64 {
-    limit.rate + (NODES as f64 * limit.burst as f64) / secs as f64
+    limit.rate + (limit.burst as f64 + NODES as f64 - 1.0) / secs as f64
 }
 
 fn assert_between(what: &str, rate: f64, low: f64, high: f64) {

@@ -380,7 +380,10 @@ fn hold_at_floor(shared: &Shared, config: &rateguard_core::limiter::Config) {
     let n = shared.cluster_size.load(Ordering::Relaxed).max(1);
     let floor = |limit: rateguard_core::limiter::Limit| {
         let rate = limit.rate * config.floor_factor / n as f64;
-        rateguard_core::gcra::Quota::per_second(rate, limit.burst)
+        rateguard_core::gcra::Quota::per_second(
+            rate,
+            rateguard_core::allocation::burst_share(rate, limit.rate, limit.burst),
+        )
     };
     let classes = shared.classes.snapshot();
     let key_limits = shared.key_limits.snapshot();

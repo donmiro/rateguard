@@ -66,7 +66,7 @@ async fn getting_started_runs_on_loopback() {
     let allowed = (0..100)
         .filter(|_| guard.check("api:tenant-42").is_allowed())
         .count();
-    assert_eq!(allowed, 50);
+    assert_eq!(allowed, 25, "half of the burst of 50, the cold share");
 }
 
 // Every snippet between the markers, in the sources that compile and run

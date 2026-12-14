@@ -44,9 +44,13 @@ fn checks(guard: &Guard, key: &str, n: usize) -> usize {
 #[tokio::test]
 async fn stats_count_what_was_admitted_and_what_denied() {
     let guard = builder(100, 5).insecure_gossip(true).spawn().unwrap();
-    assert_eq!(checks(&guard, "k", 8), 5);
+    assert_eq!(
+        checks(&guard, "k", 8),
+        3,
+        "half of the burst of 5, rounded up"
+    );
     let stats = until(&guard, |s| s.admitted + s.denied == 8).await;
-    assert_eq!((stats.admitted, stats.denied), (5, 3));
+    assert_eq!((stats.admitted, stats.denied), (3, 5));
     assert!(!stats.dry_run);
 }
 
@@ -151,7 +155,7 @@ async fn a_dry_run_admits_what_it_would_deny_and_counts_it() {
         .unwrap();
     assert_eq!(checks(&guard, "k", 8), 8);
     let stats = until(&guard, |s| s.admitted + s.denied == 8).await;
-    assert_eq!((stats.admitted, stats.denied), (5, 3));
+    assert_eq!((stats.admitted, stats.denied), (3, 5));
     assert!(stats.dry_run);
 }
 
@@ -191,7 +195,7 @@ async fn most_denied_matches_guard_key_hash_in_with_a_salt() {
         .insecure_gossip(true)
         .spawn()
         .unwrap();
-    assert_eq!(checks(&guard, "busy", 30), 5);
+    assert_eq!(checks(&guard, "busy", 30), 3);
     let stats = until(&guard, |s| !s.most_denied.is_empty()).await;
     assert_eq!(stats.most_denied[0].key_hash, guard.key_hash_in("", "busy"));
     assert_ne!(stats.most_denied[0].key_hash, key_hash("busy"));
@@ -211,11 +215,11 @@ async fn an_unsalted_guard_hashes_as_key_hash_in() {
 #[tokio::test]
 async fn most_denied_tells_requests_too() {
     let guard = builder(100, 5).insecure_gossip(true).spawn().unwrap();
-    assert_eq!(checks(&guard, "busy", 30), 5);
+    assert_eq!(checks(&guard, "busy", 30), 3);
     let stats = until(&guard, |s| !s.most_denied.is_empty()).await;
     let busy = &stats.most_denied[0];
     assert!(busy.denied_per_sec > 0.0);
-    // 30 asked, 25 denied: the denials are the larger part of the requests.
+    // 30 asked, 27 denied: the denials are the larger part of the requests.
     assert!(busy.requests_per_sec > busy.denied_per_sec, "{busy:?}");
     assert!(
         busy.requests_per_sec < busy.denied_per_sec * 2.0,

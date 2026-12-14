@@ -124,7 +124,7 @@ and CI fails if it falls out of date.
 | Demand on 1 of 5 nodes | ≥ R × (1 − 4β/5) = 0.96 R | 0.96 R | 0.96 R | 0 | 2 s |
 | Skewed, 30% packet loss | R | 1.00 R | 1.00 R | 0 | 2 s |
 | Skewed, 20% duplicated, half delayed up to 6 periods | R | 1.00 R | 1.00 R | 0 | 2 s |
-| 3/2 split, Optimistic | up to k × R = 2 R | 1.80 R | 1.80 R | 37 | 4 s |
+| 3/2 split, Optimistic | up to k × R = 2 R | 1.80 R | 1.80 R | 38 | 4 s |
 | 3/2 split, HoldDown(10 s) | ≈ R for 10 s, then up to 2 R | 1.80 R | 1.80 R | 24 | 18 s |
 | 3/2 split, HoldDown(60 s), longer than the split | ≈ R | 1.00 R | 1.00 R | 0 | 0 s |
 | 3/2 split, Quorum | R + the minority's floors = 1.02 R | 1.02 R | 1.02 R | 33 | 4 s |
@@ -134,18 +134,18 @@ and CI fails if it falls out of date.
 | Node 4 crashes for good (the other four) | R once the suspicion and the hold are over | 1.00 R | 1.00 R | 0 | 17 s |
 | Node 4 leaves for good (the other four) | R at once | 1.00 R | 1.00 R | 0 | 1 s |
 | Traffic jumps 100×, cold to hot | R | 1.00 R | 1.00 R | 0 | 3 s |
-| A node joins 10 s late | R | 1.00 R | 1.01 R | 0 | 0 s |
-| Limit lowered to R/2, one node a second | ≤ R in passing, R/2 after | 0.50 R | 1.00 R | 0 | 3 s |
-| Limit raised from R/2 to R, one node a second | ≤ R, then R | 1.00 R | 1.00 R | 0 | 3 s |
+| A node joins 10 s late | R | 1.00 R | 1.01 R | 1 | 0 s |
+| Limit lowered to R/2, one node a second | ≤ R in passing, R/2 after | 0.50 R | 1.00 R | 0 | 4 s |
+| Limit raised from R/2 to R, one node a second | ≤ R, then R | 1.00 R | 1.00 R | 0 | 4 s |
 
 - Shadow at R/5 on R, skewed demand over both, 1200 + 4 × 150: shadow denials vs. enforced, 1600.0 vs. 1600.0 a second (+0.0%).
 - Shadow at R/5 on R, demand between the two, hot on one node, 300 + 4 × 50: shadow denials vs. enforced, 300.0 vs. 300.0 a second (+0.0%).
 - Shadow at R/5 on R, demand between the two, cold under R everywhere, 5 × 60: shadow denials vs. enforced, 200.0 vs. 100.0 a second (+100.0%).
 
-| R = 600 a minute, skewed | Bound, R + N × burst | Admitted, steady | Peak minute | Minutes over 1.01 R |
+| R = 600 a minute, skewed | Bound, R + burst + (N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |
 |---|---|---|---|---|
-| 10 nodes | 1.50 R | 0.89 R | 1.34 R | 1 |
-| 40 nodes | 3.00 R | 0.80 R | 2.68 R | 1 |
+| 10 nodes | 1.06 R | 0.84 R | 0.84 R | 0 |
+| 40 nodes | 1.11 R | 0.75 R | 0.78 R | 0 |
 <!-- accuracy: end -->
 
 *Admitted, steady* is the rate once the scenario has settled, over a window
@@ -170,8 +170,10 @@ the shadow is exact again.
 
 The last table is a limit per minute, `Limit::per_minute(600)` with its
 default burst of 30, on ten and forty instances under skewed demand: 15 a
-second on one instance and 1 on each other. Its first minute is the one over
-`R`: every instance starts with its burst, and a fleet of N may admit
-`R + N × burst`, within the bound in the table. In steady state it admits
-less than `R`, more so on forty instances, where each one's share is a
-request every few seconds: under the limit, never over it.
+second on one instance and 1 on each other. The burst is one budget for the
+fleet, split as the rate is, and at least 1 on every instance — 2, when
+that instance serves a request a second or more. Above the
+rate, that admits at most the burst plus one request on every instance but
+the one that holds it: `R + burst + (N − 1)`. In steady state it admits less
+than `R`, more so on forty instances, where each one's share is a request
+every few seconds: under the limit, never over it.

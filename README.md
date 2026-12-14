@@ -92,7 +92,7 @@ fleet holds 1000 throughout, the shares following the replicas
 
 ```toml
 [dependencies]
-rateguard = "0.9"
+rateguard = "0.10"
 ```
 
 Requires Rust 1.88 or newer (2024 edition). Optional features:
@@ -155,7 +155,7 @@ curl -s -X POST -d '{"key": "tenant:42"}' http://127.0.0.1:7947/v1/check
 ```
 
 It is on crates.io (`cargo install rateguard-sidecar`) and an image,
-`ghcr.io/donmiro/rateguard-sidecar:0.9`, for amd64 and arm64.
+`ghcr.io/donmiro/rateguard-sidecar:0.10`, for amd64 and arm64.
 
 ```python
 from rateguard_client import Client  # pip install rateguard-client

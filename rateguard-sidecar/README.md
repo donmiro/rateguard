@@ -278,7 +278,7 @@ The image, for amd64 and arm64, is published with every release:
 docker pull ghcr.io/donmiro/rateguard-sidecar:0.10
 ```
 
-Tags are the version (`0.10.0`), the minor version (`0.10`, the latest
+Tags are the version (`0.10.1`), the minor version (`0.10`, the latest
 patch) and `latest`. To build it yourself, from the repository root:
 
 ```sh

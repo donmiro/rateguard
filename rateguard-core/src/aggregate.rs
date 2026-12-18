@@ -6,11 +6,11 @@
 //! a constant amount of state per neighbour, so a later wire format can carry
 //! them instead of the full report. Nothing here is on the wire yet.
 //!
-//! [`PushSum`](PushSum) (Kempe, Dobra, Gehrke, 2003) halves its mass and
+//! [`PushSum`] (Kempe, Dobra, Gehrke, 2003) halves its mass and
 //! hands half to a neighbour. With no loss the estimates meet at the average.
 //! A lost message destroys the mass it carried, and the average stays wrong.
 //!
-//! [`Flows`](Flows) (flow updating: Jesus, Baquero, Almeida) keeps a flow
+//! [`Flows`] (flow updating: Jesus, Baquero, Almeida) keeps a flow
 //! toward each neighbour. An exchange makes the two flows antisymmetric and
 //! then moves half the difference of the estimates across that flow. Mass is
 //! conserved when both sides apply the same exchange, and a later successful

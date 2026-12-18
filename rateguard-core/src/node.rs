@@ -61,6 +61,11 @@ pub const DEFAULT_MAX_MEMBERS: usize = 8192;
 // node to take more at once, the two would overlap: falling at once and
 // rising two rounds late, the peers give up first.
 const RISE_DELAY_ROUNDS: usize = 2;
+/// Computed shares kept behind the one just made. The median of this
+/// history plus the new share is what gets applied: a step up still waits
+/// until the higher value is the middle, and a slow key's ripple, which
+/// swings inside one second, is not pinned to its trough.
+const SHARE_HISTORY: usize = RISE_DELAY_ROUNDS * 2;
 
 /// The parameters of the membership protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +157,7 @@ pub struct Node {
     // Newcomers being told of the live members, with the last one told;
     // see `outgoing`. Live members only: no larger than the table.
     introducing: BTreeMap<PeerId, Option<PeerId>>,
-    recent_shares: BTreeMap<u64, [f64; RISE_DELAY_ROUNDS]>,
+    recent_shares: BTreeMap<u64, [f64; SHARE_HISTORY]>,
     left: bool,
     held: Held,
     identity_conflicts: u64,
@@ -1527,19 +1532,31 @@ impl Node {
                         limit,
                         cluster_size,
                         floor_factor: config.floor_factor,
-                        own: then.map_or(own, |then| own.min(then)),
+                        // The peers' demand is as old as the quietest peer.
+                        // Using the lesser of that and the fresh demand pins
+                        // a steady, rippling estimate to its trough, and a
+                        // slow key never gets its share. The value as of
+                        // then is the same age as theirs: lower while demand
+                        // climbs, and not systematically under the mean.
+                        own: then.unwrap_or(own),
                         others: peers.total(key),
                     })
                 };
-                // A share falls at once and rises only once it has been
-                // computed as high for RISE_DELAY_ROUNDS more rounds.
+                // The median of this round and the last few. A minimum would
+                // also hold a rise, and it pins a steady share to the bottom
+                // of a slow key's demand ripple, so the fleet admits under R
+                // for good. The window is long enough that a step up waits
+                // as it did under that minimum.
                 let past = previous
                     .get(&key)
                     .copied()
-                    .unwrap_or([share; RISE_DELAY_ROUNDS]);
-                let applied = past.iter().copied().fold(share, f64::min);
-                let mut kept = [share; RISE_DELAY_ROUNDS];
-                kept[1..].copy_from_slice(&past[..RISE_DELAY_ROUNDS - 1]);
+                    .unwrap_or([share; SHARE_HISTORY]);
+                let mut samples = [share; SHARE_HISTORY + 1];
+                samples[1..].copy_from_slice(&past);
+                samples.sort_by(f64::total_cmp);
+                let applied = samples[SHARE_HISTORY / 2];
+                let mut kept = [share; SHARE_HISTORY];
+                kept[1..].copy_from_slice(&past[..SHARE_HISTORY - 1]);
                 recent.insert(key, kept);
                 applied
             },
@@ -1551,10 +1568,10 @@ impl Node {
     // heard from longest ago. None with no peer, or one never heard at all.
     //
     // A share compares this node's demand with the peers'. Theirs is as old
-    // as the last message from each; this node's is fresh. While demand
-    // climbs everywhere, fresh against stale makes every node overrate its
-    // part, and the shares add up to more than R. So the node takes its own
-    // demand as it was then, or as it is now if that is less.
+    // as the last message from each; a fresh own demand against that stale
+    // sum makes every node overrate its part while demand climbs, and the
+    // shares add up to more than R. The comparison uses this node's demand
+    // as of that same moment.
     fn as_of(&self) -> Option<Nanos> {
         self.members
             .peers()
@@ -3028,8 +3045,8 @@ mod tests {
             "the peer may not know yet"
         );
 
-        // Heard since in round 2; the higher share is applied after
-        // RISE_DELAY_ROUNDS more.
+        // Heard since in round 2; the higher share is the median only
+        // after SHARE_HISTORY / 2 further rounds.
         let up = 2 + RISE_DELAY_ROUNDS as u64;
         rounds_with_peer(&mut n, 2, up - 1, Some(100.0));
         assert_eq!(rate_of(&mut n, (up - 1) * PERIOD + 1), 50.0, "not yet");

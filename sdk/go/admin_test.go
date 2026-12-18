@@ -158,22 +158,29 @@ func TestLiveAdmin(t *testing.T) {
 
 	t.Run("a key limit lets its key past the default", func(t *testing.T) {
 		key := fmt.Sprintf("go-live-own-%d", os.Getpid())
-		// One node gives a new key half the burst. 8 leaves 4, past the
-		// default burst of 2.
+		// One node starts a new key at half the burst, 4. A tick during these
+		// checks can promote the key and hand it the whole 8. Either is past
+		// the default burst of 2, and the next check is denied.
 		if err := c.SetKeyLimits(ctx, []KeyLimit{OwnLimit("", key, PerSecond(1).WithBurst(8))}); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = c.SetKeyLimits(ctx, nil) })
-		var allowed []bool
-		for i := 0; i < 5; i++ {
+		grants := 0
+		denied := false
+		for i := 0; i < 9; i++ {
 			d, err := c.Check(ctx, key)
 			if err != nil {
 				t.Fatal(err)
 			}
-			allowed = append(allowed, d.Allowed)
+			if d.Allowed {
+				grants++
+				continue
+			}
+			denied = true
+			break
 		}
-		if fmt.Sprint(allowed) != "[true true true true false]" {
-			t.Fatalf("decisions %v", allowed)
+		if !denied || (grants != 4 && grants != 8) {
+			t.Fatalf("admits %d, denied %v", grants, denied)
 		}
 		s := eventually(t, func() (*KeyStats, error) { return c.KeyStats(ctx, "", key) }, func(s *KeyStats) bool { return s != nil })
 		if s == nil || s.Limit != PerSecond(1).WithBurst(8) || s.Shadow != nil {

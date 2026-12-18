@@ -9,7 +9,8 @@ use crate::config::Error;
 /// A limit for each key of a class: a count of requests per second, minute
 /// or hour across the whole fleet, and the burst the fleet may admit back
 /// to back. Each instance gets its share of that burst, the same fraction
-/// as its share of the rate, and at least 1. See
+/// as its share of the rate, at least 1, and at least 2 when the share is
+/// above zero and the burst allows it. See
 /// [`Builder::class`](crate::Builder::class) and
 /// [`Guard::set_class`](crate::Guard::set_class).
 ///

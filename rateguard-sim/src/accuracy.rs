@@ -552,11 +552,13 @@ pub fn per_minute(nodes: usize) -> PerMinute {
 /// The limits per minute as the guide's table.
 pub fn per_minute_markdown(lines: &[PerMinute]) -> String {
     let mut out = String::from(
-        "| R = 600 a minute, skewed | Bound, R + burst + (N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |\n\
+        "| R = 600 a minute, skewed | Bound, R + burst + 2·(N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |\n\
          |---|---|---|---|---|\n",
     );
     for l in lines {
-        let bound = 1.0 + (30.0 + l.nodes as f64 - 1.0) / 600.0;
+        // Each other node keeps 2 of slack, on top of the fleet burst the
+        // busiest node holds. See `burst_share`.
+        let bound = 1.0 + (30.0 + 2.0 * (l.nodes as f64 - 1.0)) / 600.0;
         out.push_str(&format!(
             "| {} nodes | {bound:.2} R | {:.2} R | {:.2} R | {} |\n",
             l.nodes, l.admitted, l.peak, l.minutes_over

@@ -10,6 +10,8 @@ The [README](../README.md) gets one guard running. This is the rest.
 - [How it works](how-it-works.md): the three layers, shares that follow
   demand, hot keys, network partitions, performance, the guarantees, and the
   accuracy report.
+- [Shares, not counters](shares.md): why the fleet gossips demand instead of
+  a count, and what that buys against a shared counter or a key's owner.
 - [Security](security.md): signed gossip, the key salt, turning signing on
   and rotating secrets, and what is not protected.
 - [Without the network](without-the-network.md): `rateguard-core`, the

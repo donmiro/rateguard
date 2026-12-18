@@ -44,4 +44,4 @@ last.
 **Can I use it from services that aren't in Rust?** Yes, through
 `rateguard-sidecar` and the clients in `sdk/`: see
 [From other languages](https://github.com/donmiro/rateguard#from-other-languages). A check then costs a round
-trip on loopback, a fraction of a millisecond, rather than 25 ns.
+trip on loopback, a fraction of a millisecond, rather than about 10 ns.

@@ -1,4 +1,4 @@
-// The request path, measured: README reports ~25 ns and spec §6.1 sets a
+// The request path, measured: README reports ~10 ns and spec §6.1 sets a
 // ceiling of 100 ns, whatever the state of the cluster (guarantee 1).
 //
 //     cargo bench -p rateguard --bench check

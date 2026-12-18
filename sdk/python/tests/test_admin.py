@@ -137,12 +137,21 @@ class LiveAdminTest(unittest.TestCase):
 
     def test_a_key_limit_lets_its_key_past_the_default(self):
         key = f"py-live-own-{os.getpid()}"
-        # One node gives a new key half the burst. 8 leaves 4, past the
-        # default burst of 2.
+        # One node starts a new key at half the burst, 4. A tick during these
+        # checks can promote the key and hand it the whole 8. Either is past
+        # the default burst of 2, and the next check is denied.
         self.client.set_key_limits([{"key": key, "limit": {"per_second": 1, "burst": 8}}])
         self.addCleanup(self.client.set_key_limits, [])
-        decisions = [self.client.check(key).allowed for _ in range(5)]
-        self.assertEqual(decisions, [True, True, True, True, False])
+        grants = 0
+        denied = False
+        for _ in range(9):
+            if self.client.check(key).allowed:
+                grants += 1
+            else:
+                denied = True
+                break
+        self.assertTrue(denied)
+        self.assertIn(grants, (4, 8))
         stats = eventually(lambda: self.client.key_stats(key), lambda s: s is not None)
         self.assertEqual(stats["limit"], {"per_second": 1, "burst": 8})
         self.assertIsNone(stats["shadow"])

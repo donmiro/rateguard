@@ -320,6 +320,12 @@ impl AtomicGcra {
         Quota::unpack(self.quota.load(Ordering::Relaxed))
     }
 
+    /// The packed quota word, for a caller that only needs to see whether it
+    /// changed. Equal words are equal quotas.
+    pub fn packed(&self) -> u64 {
+        self.quota.load(Ordering::Relaxed)
+    }
+
     /// Admits or denies one unit at `now`. A cost of 1 in
     /// [`check_n`](Self::check_n).
     pub fn check(&self, now: Nanos) -> Decision {
@@ -481,6 +487,11 @@ impl ShadowGcra {
             quota: AtomicU64::new(0),
             tat: AtomicU64::new(0),
         }
+    }
+
+    /// Whether the shadow is off: no quota word. A check can skip it then.
+    pub fn is_off(&self) -> bool {
+        self.quota.load(Ordering::Relaxed) == 0
     }
 
     /// Switches the shadow to `quota`, or off with `None`. Off to on starts

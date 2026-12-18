@@ -113,8 +113,9 @@ are not `==`: a `Limit` keeps what it was given.
 that resets: "1000 a minute" is about 16.7 a second, plus the burst. A client
 that waits for the minute to begin and sends 1000 at once gets denials. The
 burst is one budget for the fleet, split across instances in the same
-fraction as the rate, and at least 1 on each. An instance serving at least
-one request a second keeps at least 2, one interval of slack. A fleet
+fraction as the rate, and at least 1 on each. An instance whose share is
+above zero keeps at least 2, one interval of slack, so a share slower than
+one a second still meets its rate. A fleet
 therefore admits up to the burst plus two requests on every other instance,
 not a full burst on each. Use burst for smoothing, not for a quota that must
 never be exceeded; a daily or monthly quota wants a shared ledger, not this.

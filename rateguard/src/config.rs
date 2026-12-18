@@ -150,7 +150,8 @@ impl Builder {
     /// [`limit`](Builder::limit) and [`default_limit`](Builder::default_limit)
     /// set the limit, and in whatever order: it replaces the limit's own
     /// burst. Each instance gets its share of it, the same fraction as its
-    /// share of the rate, and at least 1. Defaults to a twentieth of the
+    /// share of the rate, at least 1, and at least 2 when the share is above
+    /// zero and this burst allows it. Defaults to a twentieth of the
     /// count, and never less than 1.
     pub fn burst(mut self, burst: u32) -> Self {
         self.burst = Some(burst);

@@ -56,8 +56,9 @@ as before.
 about 16.7 a second plus the burst, so a client that waits for the minute to
 begin and sends 1000 at once gets denials. The burst is one for the fleet,
 split across the sidecars as the rate is, and at least 1 on each. A sidecar
-serving at least one request a second keeps at least 2, one interval of
-slack. A fleet therefore admits up to the burst plus two requests on every
+whose share is above zero keeps at least 2, one interval of slack, so a
+share slower than one a second still meets its rate. A fleet therefore
+admits up to the burst plus two requests on every
 other sidecar, back to back, not a full burst on each.
 
 An entry of `PUT /v1/key_limits` is the exception of one key: `class` is
@@ -278,7 +279,7 @@ The image, for amd64 and arm64, is published with every release:
 docker pull ghcr.io/donmiro/rateguard-sidecar:0.10
 ```
 
-Tags are the version (`0.10.1`), the minor version (`0.10`, the latest
+Tags are the version (`0.10.2`), the minor version (`0.10`, the latest
 patch) and `latest`. To build it yourself, from the repository root:
 
 ```sh

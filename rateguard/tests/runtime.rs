@@ -56,6 +56,50 @@ async fn a_lone_node_admits_its_share_of_the_burst_at_once() {
     assert!(retry_after > Duration::ZERO);
 }
 
+// The hot path pays for 32 admits in one step once a key repeats. That
+// must not admit more than the cold share of a large burst: the batch is
+// spent on the same GCRA, not added beside it.
+#[tokio::test]
+async fn a_repeated_key_with_a_large_burst_admits_only_its_share() {
+    let guard = alone(100, 80);
+    let allowed = (0..1000).filter(|_| guard.check("k").is_allowed()).count();
+    assert_eq!(allowed, 40, "half of 80; a batch must not raise it");
+}
+
+#[test]
+fn one_key_on_eight_threads_stays_within_the_limit() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let (limit, burst) = (100, 80);
+    let guard = runtime.block_on(async {
+        Guard::builder()
+            .bind("127.0.0.1:0")
+            .limit(limit)
+            .burst(burst)
+            .insecure_gossip(true)
+            .spawn()
+            .unwrap()
+    });
+    let admitted = AtomicU64::new(0);
+    let start = std::time::Instant::now();
+    let run = Duration::from_millis(200);
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            let (guard, admitted) = (&guard, &admitted);
+            s.spawn(move || {
+                while start.elapsed() < run {
+                    if guard.check("shared").is_allowed() {
+                        admitted.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    let ceiling = (limit as f64 * start.elapsed().as_secs_f64()).ceil() as u64 + burst as u64;
+    let count = admitted.load(Ordering::Relaxed);
+    assert!(count <= ceiling, "{count} admitted, at most {ceiling}");
+}
+
 #[tokio::test]
 async fn keys_are_limited_apart_the_empty_one_and_a_long_one_included() {
     let guard = alone(100, 2);

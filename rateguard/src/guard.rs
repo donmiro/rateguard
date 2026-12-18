@@ -1,5 +1,6 @@
 //! The request path.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::Duration;
@@ -345,6 +346,16 @@ impl Guard {
         if cost == 0 {
             return Err(Error::ZeroCost);
         }
+        // A run of checks on one key spends them from a batch already paid
+        // for on the GCRA. The batch is one compare-and-swap; the rest do
+        // not write the slot, so eight cores on one key are not queued on
+        // its cache line. Alternating keys never batch: a batch paid and
+        // not served would throw the rate away.
+        if cost == 1
+            && let Some(saved) = serve_saved(&self.shared, class, key)
+        {
+            return Ok(saved);
+        }
         let shared = &*self.shared;
         let now = shared.now();
         let (slot, taken) = shared.table.claim(key);
@@ -385,14 +396,33 @@ impl Guard {
         // that takes them sees the class they belong to. Counted before
         // the GCRA step, so that a slot with a cost to count is not freed
         // under the check, see the background task's tick.
-        slot.count_attempts(
-            cost,
-            if mend {
-                Ordering::Release
-            } else {
-                Ordering::Relaxed
-            },
-        );
+        let ordering = if mend {
+            Ordering::Release
+        } else {
+            Ordering::Relaxed
+        };
+        // Only once this thread has already checked this key: the first
+        // look is one unit, and a key that does not come back pays nothing
+        // extra. The batch has to fit in the burst; a shadow that is on
+        // decides every check, and the overflow slot is every key's.
+        let batch = cost == 1
+            && credit_primed(class, key)
+            && !shared.table.is_overflow(slot)
+            && slot.shadow.is_off()
+            && slot.gcra.quota().max_cost() >= CREDIT_BATCH;
+        if batch && let gcra::Decision::Allow = slot.gcra.check_n(now, CREDIT_BATCH) {
+            slot.count_attempts(CREDIT_BATCH, ordering);
+            let shadow = slot.shadow.check_n(now, CREDIT_BATCH);
+            if let Some(gcra::Decision::Deny { .. }) = shadow {
+                slot.count_shadow_denials(CREDIT_BATCH);
+            }
+            remember_credit(class, key, slot.gcra.packed(), CREDIT_BATCH - 1);
+            return Ok(Checked {
+                decision: Decision::Allow,
+                shadow: shadow.map(|shadow| Decision::at(shadow, now)),
+            });
+        }
+        slot.count_attempts(cost, ordering);
         let decision = slot.gcra.check_n(now, cost);
         // The shadow sees every attempt, those just denied included, and
         // decides nothing: off, it costs one load from this slot's line.
@@ -403,8 +433,16 @@ impl Guard {
         }
         let shadow = shadow.map(|shadow| Decision::at(shadow, now));
         let decision = match decision {
-            gcra::Decision::Allow => Decision::Allow,
+            gcra::Decision::Allow => {
+                if cost == 1 {
+                    note_primed(class, key);
+                }
+                Decision::Allow
+            }
             denied => {
+                if cost == 1 {
+                    clear_credit(class, key);
+                }
                 slot.count_denials(cost);
                 if shared.dry_run.load(Ordering::Relaxed) {
                     Decision::Allow
@@ -764,6 +802,120 @@ impl Guard {
             let _ = left.await;
         }
     }
+}
+
+/// How many units one compare-and-swap on a hot key pays for. The rest of
+/// the batch is served from this thread without writing the slot. Small
+/// enough to stay inside any burst that is worth batching, and the most a
+/// discarded batch can cost when the quota changes under it.
+const CREDIT_BATCH: u32 = 32;
+
+#[derive(Clone, Copy)]
+struct Credit {
+    class: u64,
+    key: u64,
+    quota: u64,
+    left: u32,
+    primed: bool,
+}
+
+thread_local! {
+    static CREDIT: Cell<Credit> = const {
+        Cell::new(Credit {
+            class: 0,
+            key: 0,
+            quota: 0,
+            left: 0,
+            primed: false,
+        })
+    };
+}
+
+fn credit() -> Credit {
+    CREDIT.with(Cell::get)
+}
+
+fn set_credit(credit: Credit) {
+    CREDIT.with(|slot| slot.set(credit));
+}
+
+/// This thread's previous check was `key` of `class`, so a batch is aimed
+/// at a key that is actually coming back.
+fn credit_primed(class: u64, key: u64) -> bool {
+    let credit = credit();
+    credit.primed && credit.class == class && credit.key == key && credit.left == 0
+}
+
+fn note_primed(class: u64, key: u64) {
+    let mut credit = credit();
+    if credit.class != class || credit.key != key {
+        credit = Credit {
+            class,
+            key,
+            quota: 0,
+            left: 0,
+            primed: false,
+        };
+    }
+    credit.primed = true;
+    set_credit(credit);
+}
+
+fn clear_credit(class: u64, key: u64) {
+    let credit = credit();
+    if credit.class == class && credit.key == key {
+        set_credit(Credit {
+            class,
+            key,
+            quota: 0,
+            left: 0,
+            primed: false,
+        });
+    }
+}
+
+fn remember_credit(class: u64, key: u64, quota: u64, left: u32) {
+    set_credit(Credit {
+        class,
+        key,
+        quota,
+        left,
+        primed: true,
+    });
+}
+
+/// One unit of a batch already paid for, if this thread still holds one
+/// for `key` and the slot still enforces the quota it was paid at. A quota
+/// change, a shadow turned on, or the key leaving its slot drops the rest:
+/// they were paid, and not serving them is the strict side.
+fn serve_saved(shared: &Shared, class: u64, key: u64) -> Option<Checked> {
+    let mut credit = credit();
+    if credit.left == 0 {
+        return None;
+    }
+    if credit.class != class || credit.key != key {
+        credit.left = 0;
+        credit.primed = false;
+        set_credit(credit);
+        return None;
+    }
+    let Some(slot) = shared.table.find(key) else {
+        credit.left = 0;
+        set_credit(credit);
+        return None;
+    };
+    if shared.table.is_overflow(slot) || slot.gcra.packed() != credit.quota || !slot.shadow.is_off()
+    {
+        credit.left = 0;
+        set_credit(credit);
+        return None;
+    }
+    credit.left -= 1;
+    set_credit(credit);
+    Some(Checked {
+        decision: Decision::Allow,
+        shadow: None,
+    })
 }
 
 #[cfg(all(test, not(rateguard_loom)))]

@@ -23,7 +23,7 @@ let guard = Guard::builder()
     .insecure_gossip(true)              // or sign it: see Security
     .spawn()?;
 
-// ~25 ns. No I/O, no lock shared with the network, no .await.
+// ~10 ns. No I/O, no lock shared with the network, no .await.
 // Still true if every other node in the cluster is gone.
 if guard.check("api:tenant-42").is_allowed() {
     serve(request)
@@ -70,7 +70,7 @@ fleet holds 1000 throughout, the shares following the replicas
 - **One limit for the whole fleet.** Ten instances of your service, one limit
   of 1000 rps per key across all of them.
 - **Nothing on the request path.** `check()` decides from local memory in about
-  25 ns: no Redis to deploy, scale or lose, no `.await`, no lock shared with
+  10 ns: no Redis to deploy, scale or lose, no `.await`, no lock shared with
   the network.
 - **Immune to cluster failure.** If gossip stops, every instance keeps
   enforcing with the last share it knew.
@@ -231,6 +231,8 @@ open: [Security](https://github.com/donmiro/rateguard/blob/main/guide/security.m
   `stats()`, one key's counters, and the metrics.
 - [How it works](https://github.com/donmiro/rateguard/blob/main/guide/how-it-works.md):
   the design, performance, the guarantees, and the accuracy report.
+- [Shares, not counters](https://github.com/donmiro/rateguard/blob/main/guide/shares.md):
+  demand against a gossiped count, and against asking the key's owner.
 - [Security](https://github.com/donmiro/rateguard/blob/main/guide/security.md),
   [Without the network](https://github.com/donmiro/rateguard/blob/main/guide/without-the-network.md)
   (the protocol with no I/O), and the

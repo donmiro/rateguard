@@ -19,6 +19,7 @@
 )]
 #![warn(missing_docs)]
 
+pub mod aggregate;
 pub mod allocation;
 pub mod boundary;
 pub mod demand;

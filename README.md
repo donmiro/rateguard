@@ -213,11 +213,12 @@ Pick another when it fits better:
 
 ## Security
 
-By default the gossip protocol trusts its network: anyone who can reach the
-UDP port can join the cluster, shift the shares, or declare members dead.
-Keep the port on a private network, and sign the gossip with a secret every
-instance shares; where clients choose the keys, such as an IP address, add a
-key salt too. Signing authenticates the gossip but does not encrypt it.
+A node will not start until gossip is signed, or until `insecure_gossip(true)`
+says the network is trusted. Unsigned, anyone who can reach the UDP port can
+join the cluster, shift the shares, or declare members dead. Keep the port on
+a private network, and sign the gossip with a secret every instance shares;
+where clients choose the keys, such as an IP address, add a key salt too.
+Signing authenticates the gossip but does not encrypt it.
 Turning signing on in a running cluster, rotating secrets, and what is still
 open: [Security](https://github.com/donmiro/rateguard/blob/main/guide/security.md).
 

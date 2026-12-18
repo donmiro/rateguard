@@ -29,14 +29,16 @@ const DENIAL_TIME_CONSTANT: Nanos = 10_000_000_000;
 
 /// One key's limit: R, the cluster-wide rate, and the burst the cluster may
 /// admit back to back. A node holding a share `s` of R admits
-/// `burst × s / R` of them, rounded to the nearest, and at least 1.
+/// `burst × s / R` of them, rounded to the nearest, and at least 1. A share
+/// of at least one request a second keeps at least 2, one interval of slack.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Limit {
     /// R, in requests per second, across the whole cluster. Fractional: a
     /// limit of 1 an hour is `1.0 / 3600.0`. Finite and above zero.
     pub rate: f64,
     /// How many requests the cluster may admit back to back, split across
-    /// the nodes as the rate is. At least 1 on a node, however small its share.
+    /// the nodes as the rate is. At least 1 on a node, however small its
+    /// share, and at least 2 when that share is one request a second or more.
     pub burst: u32,
 }
 impl Limit {

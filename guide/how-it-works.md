@@ -111,7 +111,7 @@ sends to one instance in practice, but not free.
 
 Every scenario below runs in the simulator on the settings `rateguard` ships
 with: five instances, a limit of 1000 per second on one key, `β = 0.05`,
-64 hot keys, a burst of 50 on each instance; the last table alone, a limit
+64 hot keys, a burst of 50 for the fleet; the last table alone, a limit
 per minute, runs on ten and forty. The table is generated, not
 written: `cargo run -p rateguard-sim --release --bin accuracy -- --write`,
 and CI fails if it falls out of date.

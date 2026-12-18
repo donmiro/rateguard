@@ -1,10 +1,11 @@
 # Security
 
-By default the gossip protocol trusts its network. Datagrams are neither
-encrypted nor authenticated: anyone who can reach the UDP port can join the
-cluster, announce demand that shifts the shares, or declare members dead or
-gone. Keep the port on a private network, or behind a firewall that lets in
-only your own instances, and sign the gossip.
+A node will not start until gossip is signed, or until `insecure_gossip(true)`
+says the network is trusted (the sidecar: `--insecure-gossip`). Unsigned,
+anyone who can reach the UDP port can join the cluster, announce demand
+that shifts the shares, or declare members dead or gone. Keep the port on a
+private network, or behind a firewall that lets in only your own instances.
+Signing authenticates each datagram; nothing is encrypted, signed or not.
 
 Two values only the cluster's nodes know close what is open:
 

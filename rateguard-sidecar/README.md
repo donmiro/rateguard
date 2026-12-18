@@ -55,9 +55,10 @@ as before.
 `per_minute` is not a fixed window. The limit is smoothed: 1000 a minute is
 about 16.7 a second plus the burst, so a client that waits for the minute to
 begin and sends 1000 at once gets denials. The burst is one for the fleet,
-split across the sidecars as the rate is, and at least 1 on each: a fleet
-admits up to the burst plus one request on every sidecar but one, back to
-back.
+split across the sidecars as the rate is, and at least 1 on each. A sidecar
+serving at least one request a second keeps at least 2, one interval of
+slack. A fleet therefore admits up to the burst plus two requests on every
+other sidecar, back to back, not a full burst on each.
 
 An entry of `PUT /v1/key_limits` is the exception of one key: `class` is
 the class your service checks it in (`""` or left out for the default), and

@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.2.x | yes |
-| 0.1.x | no |
+| 0.10.x | yes |
+| 0.9.x and older | no |
 
 ## Reporting a vulnerability
 
@@ -16,12 +16,16 @@ with credit to you unless you prefer otherwise.
 
 ## What is and is not a vulnerability
 
-rateguard's gossip protocol **assumes a trusted network**, as the README says:
-datagrams are neither encrypted nor authenticated. That anyone who can reach
+A node refuses to start until gossip is signed, or until it is told to run
+without a signature (`insecure_gossip(true)`, or `--insecure-gossip` on the
+sidecar). Unsigned, the protocol trusts its network: anyone who can reach
 the UDP port can join the cluster, announce demand that shifts the shares, or
-declare members dead or gone is the documented design of 0.x, not a vulnerability.
+declare members dead or gone. That is the documented behaviour of an
+unsigned cluster, not a vulnerability. Signing authenticates datagrams and
+does not encrypt them: whoever can see the traffic can read it.
+
 Keep the port on a private network or behind a firewall that admits only your
-own instances.
+own instances, signed or not.
 
 Worth reporting privately, for example:
 

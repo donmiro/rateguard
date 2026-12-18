@@ -307,17 +307,21 @@ impl Names {
     }
 
     fn update(&mut self, node: &mut Node, found: Found) {
-        // A replica running alone finds itself behind its name and nobody
-        // else, and would wait for peers for good. Nobody at all, or a
-        // failed lookup, is no such sign: a fleet started at once may not
-        // be listed yet.
-        let only_me = found.iter().all(|found| {
-            found.as_ref().is_some_and(|found| {
-                found
-                    .iter()
-                    .all(|&address| crate::key::peer_id(address.into()) == self.local)
-            })
-        }) && found.iter().flatten().any(|found| !found.is_empty());
+        // A replica running alone finds itself behind every one of its
+        // names and nobody else, and would wait for peers for good. Nobody
+        // at all, an empty answer, or a failed lookup is no such sign: a
+        // fleet started at once may not be listed yet. One empty name
+        // beside this node must not count, or the node takes the whole
+        // limit while that name is still coming up.
+        let only_me = !found.is_empty()
+            && found.iter().all(|found| {
+                found.as_ref().is_some_and(|found| {
+                    !found.is_empty()
+                        && found
+                            .iter()
+                            .all(|&address| crate::key::peer_id(address.into()) == self.local)
+                })
+            });
         self.alone = if only_me {
             self.alone.saturating_add(1)
         } else {
@@ -941,6 +945,28 @@ mod tests {
             assert_ne!(node.new_key_quota(), alone, "still waiting");
         }
         names.update(&mut node, vec![Some(vec![at(1)])]);
+        assert_eq!(node.new_key_quota(), alone, "a fleet of one");
+    }
+
+    #[test]
+    fn an_empty_name_beside_this_node_does_not_count_as_alone() {
+        let alone = node_at(1).new_key_quota();
+        let mut node = node_at(1);
+        node.expect_peers(true);
+        let mut names = Names::new(id(1));
+
+        // One name is this node; the other resolved and listed nobody.
+        // Three such rounds must not take the fleet to be this node alone.
+        for _ in 0..ALONE_AFTER {
+            names.update(&mut node, vec![Some(vec![at(1)]), Some(Vec::new())]);
+            assert_ne!(node.new_key_quota(), alone, "an empty name is not alone");
+        }
+
+        for _ in 0..ALONE_AFTER - 1 {
+            names.update(&mut node, vec![Some(vec![at(1)]), Some(vec![at(1)])]);
+            assert_ne!(node.new_key_quota(), alone, "still waiting");
+        }
+        names.update(&mut node, vec![Some(vec![at(1)]), Some(vec![at(1)])]);
         assert_eq!(node.new_key_quota(), alone, "a fleet of one");
     }
 

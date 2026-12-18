@@ -1542,11 +1542,13 @@ impl Node {
                         others: peers.total(key),
                     })
                 };
-                // The median of this round and the last few. A minimum would
-                // also hold a rise, and it pins a steady share to the bottom
-                // of a slow key's demand ripple, so the fleet admits under R
-                // for good. The window is long enough that a step up waits
-                // as it did under that minimum.
+                // The median of this round and the last few is the steady
+                // share: a slow key's demand ripples inside a second, and
+                // the minimum of that ripple would sit under the mean for
+                // good. A step up still waits until the higher value is the
+                // middle. A fall larger than the recent ripple is taken at
+                // once, so a peer that has just been heard gives its share
+                // up before the newcomer has risen into it.
                 let past = previous
                     .get(&key)
                     .copied()
@@ -1554,7 +1556,14 @@ impl Node {
                 let mut samples = [share; SHARE_HISTORY + 1];
                 samples[1..].copy_from_slice(&past);
                 samples.sort_by(f64::total_cmp);
-                let applied = samples[SHARE_HISTORY / 2];
+                let median = samples[SHARE_HISTORY / 2];
+                let ripple = past.iter().copied().fold(0.0_f64, f64::max)
+                    - past.iter().copied().fold(f64::MAX, f64::min);
+                let applied = if share + ripple < median {
+                    share
+                } else {
+                    median
+                };
                 let mut kept = [share; SHARE_HISTORY];
                 kept[1..].copy_from_slice(&past[..SHARE_HISTORY - 1]);
                 recent.insert(key, kept);

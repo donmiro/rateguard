@@ -19,10 +19,11 @@ they do not compute a slow share the same way.
 - A share above zero keeps at least 2 of the fleet burst, one interval of
   slack, including a share slower than one request a second. Without the
   slack that share falls short of its rate. A steady share is the median
-  of the last rounds, and this node's demand is taken as of the same
-  moment as its peers', so a slow key's ripple is not clamped to its
-  trough. The wire format is unchanged. A fleet admits at most the burst
-  plus two requests on every other instance above the steady rate.
+  of the last rounds, so a slow key's ripple is not clamped to its trough,
+  and a fall larger than that ripple is taken at once. This node's demand
+  is taken as of the same moment as its peers'. The wire format is
+  unchanged. A fleet admits at most the burst plus two requests on every
+  other instance above the steady rate.
 - Repeated checks of one key on one thread spend a batch of 32 on the
   GCRA in one step. The admits are the same; eight threads on one key no
   longer queue on its cache line for every check.

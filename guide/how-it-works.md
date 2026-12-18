@@ -137,7 +137,7 @@ and CI fails if it falls out of date.
 | Node 4 crashes for good (the other four) | R once the suspicion and the hold are over | 1.00 R | 1.00 R | 0 | 17 s |
 | Node 4 leaves for good (the other four) | R at once | 1.00 R | 1.00 R | 0 | 1 s |
 | Traffic jumps 100×, cold to hot | R | 1.00 R | 1.00 R | 0 | 3 s |
-| A node joins 10 s late | R | 1.00 R | 1.03 R | 2 | 0 s |
+| A node joins 10 s late | R | 1.00 R | 1.03 R | 1 | 0 s |
 | Limit lowered to R/2, one node a second | ≤ R in passing, R/2 after | 0.50 R | 1.00 R | 0 | 4 s |
 | Limit raised from R/2 to R, one node a second | ≤ R, then R | 1.00 R | 1.00 R | 0 | 4 s |
 
@@ -147,8 +147,8 @@ and CI fails if it falls out of date.
 
 | R = 600 a minute, skewed | Bound, R + burst + 2·(N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |
 |---|---|---|---|---|
-| 10 nodes | 1.08 R | 0.99 R | 1.01 R | 0 |
-| 40 nodes | 1.18 R | 0.99 R | 1.00 R | 0 |
+| 10 nodes | 1.08 R | 0.98 R | 0.99 R | 0 |
+| 40 nodes | 1.18 R | 0.98 R | 1.00 R | 0 |
 <!-- accuracy: end -->
 
 *Admitted, steady* is the rate once the scenario has settled, over a window

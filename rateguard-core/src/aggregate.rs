@@ -16,8 +16,11 @@
 //! conserved when both sides apply the same exchange, and a later successful
 //! exchange repairs a one-sided one. A lost pair leaves both sides as they
 //! were.
+//!
+//! [`FlowTable`] keeps one [`Flows`] per hot key: what a node ships on the
+//! wire and what it reads back as `estimate × N`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Push-sum state for one node: a mass and a weight. The estimate is
 /// `sum / weight`. The fleet's total demand is the estimate times `N` when
@@ -116,6 +119,88 @@ impl Flows {
         self.toward.insert(peer, agreed);
         let diff = (self.estimate() - their_estimate) / 2.0;
         *self.toward.get_mut(&peer).unwrap() += diff;
+    }
+
+    /// Drop every flow toward `peer`. The mass that sat in those flows
+    /// returns to this node's estimate.
+    pub fn drop_peer(&mut self, peer: u64) {
+        self.toward.remove(&peer);
+    }
+}
+
+/// Flow-updating state for every hot key this node coordinates.
+#[derive(Debug, Clone, Default)]
+pub struct FlowTable {
+    keys: HashMap<u64, Flows>,
+    /// Successful pairwise exchanges so far.
+    exchanges: u64,
+}
+
+impl FlowTable {
+    /// An empty table.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Successful exchanges so far.
+    pub fn exchanges(&self) -> u64 {
+        self.exchanges
+    }
+
+    /// How many keys the table holds.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// The keys the table currently holds.
+    pub fn keys(&self) -> impl Iterator<Item = u64> + '_ {
+        self.keys.keys().copied()
+    }
+
+    /// Whether no key is held.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// This node's estimate of the average demand for `key`, or 0.
+    pub fn estimate(&self, key: u64) -> f64 {
+        self.keys.get(&key).map(Flows::estimate).unwrap_or(0.0)
+    }
+
+    /// The flow toward `peer` for `key`, or 0.
+    pub fn flow_toward(&self, key: u64, peer: u64) -> f64 {
+        self.keys
+            .get(&key)
+            .map(|flows| flows.flow_toward(peer))
+            .unwrap_or(0.0)
+    }
+
+    /// Set this node's own demand for `key`. A key seen for the first time
+    /// starts with no flows.
+    pub fn set_local(&mut self, key: u64, demand: f64) {
+        self.keys
+            .entry(key)
+            .and_modify(|flows| flows.set_value(demand))
+            .or_insert_with(|| Flows::new(demand));
+    }
+
+    /// Drop keys that are no longer hot here.
+    pub fn retain_keys(&mut self, hot: &HashSet<u64>) {
+        self.keys.retain(|key, _| hot.contains(key));
+    }
+
+    /// Apply one pairwise exchange for `key` with `peer`.
+    pub fn exchange(&mut self, key: u64, peer: u64, their_flow: f64, their_estimate: f64) {
+        let flows = self.keys.entry(key).or_insert_with(|| Flows::new(0.0));
+        flows.exchange(peer, their_flow, their_estimate);
+        self.exchanges = self.exchanges.saturating_add(1);
+    }
+
+    /// Forget every flow toward `peer`.
+    pub fn drop_peer(&mut self, peer: u64) {
+        for flows in self.keys.values_mut() {
+            flows.drop_peer(peer);
+        }
     }
 }
 

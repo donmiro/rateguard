@@ -29,9 +29,10 @@
 //!   would never speak again.
 
 use rateguard_proto::{self as proto, Address, DemandReport, KeyDemand, Message, Status, Update};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::{
+    aggregate::FlowTable,
     allocation::{self, View},
     boundary::{Action, Event, PeerId},
     gcra::{Decision, Nanos, Quota},
@@ -108,6 +109,9 @@ struct Probe {
     seq: u32,
     sent_at: Nanos,
     helpers: Option<Vec<PeerId>>,
+    /// Flow-table generation when the ping left: an ACK is applied only if
+    /// no other exchange landed meanwhile.
+    flow_gen: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +141,13 @@ pub struct Node {
     last_now: Nanos,
     actions: Vec<Action>,
     peer_demand: PeerDemand,
+    flows: FlowTable,
+    flow_gen: u64,
+    last_flow: BTreeMap<PeerId, (u32, u32)>,
+    /// Last Ping and Ack rounds whose flow exchange was applied, so a
+    /// duplicate or a replay of the same round cannot apply it twice.
+    last_flow_ping: BTreeMap<PeerId, (u32, u32)>,
+    last_flow_ack: BTreeMap<PeerId, (u32, u32)>,
     round_number: u32,
     epoch: u32,
     own_demand: Vec<KeyDemand>,
@@ -302,6 +313,11 @@ impl Node {
             last_now: 0,
             actions: Vec::new(),
             peer_demand: PeerDemand::new(),
+            flows: FlowTable::new(),
+            flow_gen: 0,
+            last_flow: BTreeMap::new(),
+            last_flow_ping: BTreeMap::new(),
+            last_flow_ack: BTreeMap::new(),
             round_number: 0,
             epoch,
             own_demand: Vec::new(),
@@ -624,7 +640,7 @@ impl Node {
         Footprint {
             tracked_keys: self.limiter.tracked_keys(),
             hot_keys: self.limiter.hot_keys(),
-            peer_demand_keys: self.peer_demand.len(),
+            peer_demand_keys: self.peer_demand.len() + self.flows.len(),
             members: self.members.known(),
             last_heard: self.last_heard.len(),
             gossip: self.gossip.len(),
@@ -640,6 +656,16 @@ impl Node {
     /// The limiter, read only.
     pub fn limiter(&self) -> &Limiter {
         &self.limiter
+    }
+
+    /// This node's flow-updating estimate of the average demand for `key`.
+    pub fn flow_estimate(&self, key: u64) -> f64 {
+        self.flows.estimate(key)
+    }
+
+    /// Successful flow exchanges so far.
+    pub fn flow_exchanges(&self) -> u64 {
+        self.flows.exchanges()
     }
 
     /// What the peers told this node about their demand.
@@ -833,7 +859,9 @@ impl Node {
             self.gossip.push(suspicion);
         }
         self.apply_policy(now);
+        self.sync_flows();
         self.apply_shares(now);
+        self.sync_flows();
         self.report_demand(now);
         self.follow_changes(now);
         let stale = peer_demand::stale_after_rounds(self.allocation_size());
@@ -892,9 +920,10 @@ impl Node {
             seq,
             sent_at: now,
             helpers: None,
+            flow_gen: self.flow_gen,
         });
         let updates = self.outgoing(target);
-        let demand = self.outgoing_demand();
+        let demand = self.outgoing_demand(target);
         self.send(
             target,
             &Message::Ping {
@@ -932,7 +961,7 @@ impl Node {
 
         for &helper in &helpers {
             let updates = self.outgoing(helper);
-            let demand = self.outgoing_demand();
+            let demand = self.outgoing_demand(helper);
             self.send(
                 helper,
                 &Message::PingReq {
@@ -962,9 +991,13 @@ impl Node {
                 // A peer that left on purpose has nothing to hold, even a
                 // report that reached us after its leave.
                 Change::Left(peer) if self.members.has_departed(peer) => {
-                    self.peer_demand.forget(peer)
+                    self.peer_demand.forget(peer);
+                    self.flows.drop_peer(peer.get());
                 }
-                Change::Left(peer) => self.peer_demand.leave(peer, now, hold_of(self.policy)),
+                Change::Left(peer) => {
+                    self.peer_demand.leave(peer, now, hold_of(self.policy));
+                    self.flows.drop_peer(peer.get());
+                }
             }
         }
     }
@@ -1076,7 +1109,12 @@ impl Node {
         }
         // Only a checked peer's demand moves a share. A report from an
         // address we have not reached would otherwise hand it part of R.
-        if self.members.is_confirmed(from)
+        let snapshot_before = self.peer_demand.snapshot_id(from);
+        // A replay of a previous run carries an older incarnation. Its
+        // demand epoch looks like a restart this node never saw, and the
+        // estimate in it is from that run.
+        if !behind
+            && self.members.is_confirmed(from)
             && !self.members.has_departed(from)
             && let Some(report) = message
                 .demand()
@@ -1085,12 +1123,34 @@ impl Node {
         {
             self.apply_peer_demand(from, report, now);
         }
+        let snapshot_taken = self.peer_demand.snapshot_id(from) != snapshot_before;
         match message {
             Message::Ping { seq, .. } if refused_sender => self.tell_full(from, seq),
-            Message::Ping { seq, .. } => self.ack(from, seq),
+            Message::Ping {
+                seq, ref demand, ..
+            } => {
+                let snapshot = self.outgoing_demand(from);
+                if !behind && snapshot_taken && self.take_flow_round(from, demand, true) {
+                    self.apply_flows(from, demand);
+                }
+                self.ack_with(from, seq, snapshot);
+            }
             Message::Ack {
                 seq, ref demand, ..
-            } => self.acknowledged(from, seq, demand, now),
+            } => {
+                if self.direct_probe_ack(from, seq)
+                    && self
+                        .probe
+                        .as_ref()
+                        .is_some_and(|probe| probe.flow_gen == self.flow_gen)
+                    && !behind
+                    && self.report_is_current(from, demand)
+                    && self.take_flow_round(from, demand, false)
+                {
+                    self.apply_flows(from, demand);
+                }
+                self.acknowledged(from, seq, demand, now);
+            }
             Message::PingReq { seq, target, .. } => self.relay(from, seq, PeerId::new(target), now),
             Message::Full { seq, .. } => self.told_full(from, seq),
             Message::Leave { .. } => unreachable!("handled above"),
@@ -1112,6 +1172,10 @@ impl Node {
         self.behind.remove(&peer);
         self.introducing.remove(&peer);
         self.peer_demand.forget(peer);
+        self.flows.drop_peer(peer.get());
+        self.last_flow.remove(&peer);
+        self.last_flow_ping.remove(&peer);
+        self.last_flow_ack.remove(&peer);
         self.last_heard.remove(&peer);
         if let Some(since) = self.members.joined_at(peer) {
             self.sizes.forget_one(since);
@@ -1207,7 +1271,7 @@ impl Node {
             },
         );
         let updates = self.outgoing(target);
-        let demand = self.outgoing_demand();
+        let demand = self.outgoing_demand(target);
         self.send(
             target,
             &Message::Ping {
@@ -1219,8 +1283,12 @@ impl Node {
     }
 
     fn ack(&mut self, to: PeerId, seq: u32) {
+        let demand = self.outgoing_demand(to);
+        self.ack_with(to, seq, demand);
+    }
+
+    fn ack_with(&mut self, to: PeerId, seq: u32, demand: Vec<DemandReport>) {
         let updates = self.outgoing(to);
-        let demand = self.outgoing_demand();
         self.send(
             to,
             &Message::Ack {
@@ -1491,6 +1559,20 @@ impl Node {
                 .peers()
                 .iter()
                 .all(|peer| self.last_heard.get(peer).is_some_and(|&at| at > since))
+            || self.mixed_since(since, now)
+    }
+
+    // Flow updating mixes in O(log N) rounds. After that window, and after
+    // at least one successful exchange when there is a peer, the floor can
+    // lift even if some peer has not been heard first hand.
+    fn mixed_since(&self, since: Nanos, now: Nanos) -> bool {
+        let n = self.allocation_size();
+        if n <= 1 {
+            return true;
+        }
+        let need = aggregation_rounds(n);
+        let elapsed = now.saturating_sub(since) / self.swim.protocol_period;
+        elapsed >= need && self.flows.exchanges() > 0
     }
 
     // A key that has just turned hot here learns too: the peers have not
@@ -1503,6 +1585,8 @@ impl Node {
         let cluster_size = self.share_size();
         let config = *self.limiter.config();
         let joined_at = self.joined_at.unwrap_or(0);
+        let stale_window =
+            peer_demand::stale_after_rounds(self.allocation_size()) * self.swim.protocol_period;
         let informed: BTreeSet<u64> = self
             .limiter
             .hot_demand()
@@ -1510,13 +1594,22 @@ impl Node {
             .map(|(key, ..)| key)
             .filter(|&key| {
                 let since = self.limiter.hot_since(key).unwrap_or(now).max(joined_at);
-                self.informed_since(since, now)
+                now >= since + stale_window || self.mixed_since(since, now)
+            })
+            .collect();
+        let stale_done: BTreeSet<u64> = self
+            .limiter
+            .hot_demand()
+            .into_iter()
+            .map(|(key, ..)| key)
+            .filter(|&key| {
+                let since = self.limiter.hot_since(key).unwrap_or(now).max(joined_at);
+                now >= since + stale_window
             })
             .collect();
         let alone = self.informed_since(now, now);
-        let as_of = self.as_of();
-        let reported = &self.reported;
         let peers = &self.peer_demand;
+        let flows = &self.flows;
         let previous = std::mem::take(&mut self.recent_shares);
         let mut recent = BTreeMap::new();
         self.limiter.tick_with_shares(
@@ -1524,22 +1617,29 @@ impl Node {
             cluster_size,
             |key| peers.hot_elsewhere(key),
             |key, own, limit| {
-                let share = if !alone && !informed.contains(&key) {
+                let share = if !alone
+                    && (!informed.contains(&key)
+                        || (flows.exchanges() == 0 && !stale_done.contains(&key)))
+                {
                     limit * config.floor_factor / cluster_size as f64
                 } else {
-                    let then = as_of.and_then(|at| reported_demand(reported, key, at));
                     allocation::share(View {
                         limit,
                         cluster_size,
                         floor_factor: config.floor_factor,
-                        // The peers' demand is as old as the quietest peer.
-                        // Using the lesser of that and the fresh demand pins
-                        // a steady, rippling estimate to its trough, and a
-                        // slow key never gets its share. The value as of
-                        // then is the same age as theirs: lower while demand
-                        // climbs, and not systematically under the mean.
-                        own: then.unwrap_or(own),
-                        others: peers.total(key),
+                        own,
+                        others: {
+                            if cluster_size <= 1
+                                || (flows.exchanges() == 0 && stale_done.contains(&key))
+                            {
+                                0.0
+                            } else {
+                                let n = cluster_size as f64;
+                                // A low estimate understates Σd and overshares.
+                                let sum = (flows.estimate(key) * n).max(own);
+                                (sum - own).max(0.0)
+                            }
+                        },
                     })
                 };
                 // The median of this round and the last few is the steady
@@ -1573,40 +1673,37 @@ impl Node {
         self.recent_shares = recent;
     }
 
-    // What the peers' demand dates from: the last message from the peer
-    // heard from longest ago. None with no peer, or one never heard at all.
-    //
-    // A share compares this node's demand with the peers'. Theirs is as old
-    // as the last message from each; a fresh own demand against that stale
-    // sum makes every node overrate its part while demand climbs, and the
-    // shares add up to more than R. The comparison uses this node's demand
-    // as of that same moment.
-    fn as_of(&self) -> Option<Nanos> {
-        self.members
-            .peers()
-            .iter()
-            .map(|peer| self.last_heard.get(peer).copied())
-            .collect::<Option<Vec<Nanos>>>()?
-            .into_iter()
-            .min()
-    }
-
     // Once a round, right after the limiter has decided which keys are hot.
     // The whole hot set fits one report: hot_set_size is capped at
-    // MAX_DEMAND_KEYS. Past reports are kept as far back as a peer's
-    // demand may date from, for as_of.
+    // MAX_DEMAND_KEYS.
     fn report_demand(&mut self, now: Nanos) {
         self.round_number = self.round_number.wrapping_add(1);
-        self.own_demand = self
+        let local: HashMap<u64, bool> = self
             .limiter
             .hot_demand()
             .into_iter()
-            .map(|(key_hash, rate, primary)| KeyDemand {
+            .map(|(key, _, primary)| (key, primary))
+            .collect();
+        let mut keys: Vec<KeyDemand> = self
+            .flows
+            .keys()
+            .filter(|&key_hash| {
+                local.contains_key(&key_hash) || self.peer_demand.hot_elsewhere(key_hash)
+            })
+            .map(|key_hash| KeyDemand {
                 key_hash,
-                demand: rate as f32,
-                primary,
+                estimate: self.flows.estimate(key_hash) as f32,
+                flow: 0.0,
+                primary: local.get(&key_hash).copied().unwrap_or(false),
             })
             .collect();
+        keys.sort_by(|a, b| {
+            b.estimate
+                .total_cmp(&a.estimate)
+                .then(a.key_hash.cmp(&b.key_hash))
+        });
+        keys.truncate(rateguard_proto::MAX_DEMAND_KEYS);
+        self.own_demand = keys;
 
         let kept =
             peer_demand::stale_after_rounds(self.allocation_size()) * self.swim.protocol_period;
@@ -1623,14 +1720,134 @@ impl Node {
     // Every message carries our own demand, and only ours: demand is
     // exchanged first hand (spec §10.8). With no hot key the report is
     // empty, not left out: its round orders it against the older ones.
-    fn outgoing_demand(&self) -> Vec<DemandReport> {
+    fn outgoing_demand(&self, to: PeerId) -> Vec<DemandReport> {
+        let keys = self
+            .own_demand
+            .iter()
+            .map(|key| KeyDemand {
+                key_hash: key.key_hash,
+                estimate: self.flows.estimate(key.key_hash) as f32,
+                flow: self.flows.flow_toward(key.key_hash, to.get()) as f32,
+                primary: key.primary,
+            })
+            .collect();
         vec![DemandReport {
             origin: self.members.local().get(),
             epoch: self.epoch,
             round: self.round_number,
-            keys: self.own_demand.clone(),
+            keys,
             salt_fp: self.key_salt_fp,
         }]
+    }
+
+    fn sync_flows(&mut self) {
+        // A size change does not clear the table: the estimate is an
+        // average, and Σd is that average times the new N. Peers that left
+        // are dropped where membership reports the leave.
+        let mut keep: HashSet<u64> = HashSet::new();
+        let local: HashMap<u64, (f64, bool)> = self
+            .limiter
+            .hot_demand()
+            .into_iter()
+            .map(|(key, rate, primary)| (key, (rate, primary)))
+            .collect();
+        for (&key, &(rate, _)) in &local {
+            self.flows.set_local(key, rate);
+            keep.insert(key);
+        }
+        // A key a peer still holds stays in the table with this node's own
+        // demand, often zero. Dropping it would drop the mass this node
+        // holds for the fleet average.
+        for key in self.peer_demand.keys() {
+            if keep.len() >= rateguard_proto::MAX_DEMAND_KEYS {
+                break;
+            }
+            if keep.insert(key) {
+                let own = local.get(&key).map(|(rate, _)| *rate).unwrap_or(0.0);
+                self.flows.set_local(key, own);
+            }
+        }
+        self.flows.retain_keys(&keep);
+    }
+
+    fn report_is_current(&self, from: PeerId, demand: &[DemandReport]) -> bool {
+        let Some(report) = demand.iter().find(|report| report.origin == from.get()) else {
+            return false;
+        };
+        self.peer_demand.snapshot_id(from) == Some((report.epoch, report.round))
+    }
+
+    fn take_flow_round(&mut self, from: PeerId, demand: &[DemandReport], ping: bool) -> bool {
+        let Some(report) = demand.iter().find(|report| report.origin == from.get()) else {
+            return false;
+        };
+        let slot = if ping {
+            &mut self.last_flow_ping
+        } else {
+            &mut self.last_flow_ack
+        };
+        if let Some(&(epoch, round)) = slot.get(&from)
+            && epoch == report.epoch
+            && !peer_demand::round_is_newer(report.round, round)
+        {
+            return false;
+        }
+        slot.insert(from, (report.epoch, report.round));
+        true
+    }
+
+    fn apply_flows(&mut self, from: PeerId, demand: &[DemandReport]) {
+        let Some(report) = demand.iter().find(|report| report.origin == from.get()) else {
+            return;
+        };
+        if report.salt_fp != self.key_salt_fp {
+            return;
+        }
+        // A later message of the same round still carries the Ack half of
+        // the exchange: the snapshot is a duplicate, but the pair is not
+        // done until both sides have applied. An older round is a replay.
+        // A new epoch is a restart, or a replay of a run this node never
+        // saw: the first report of it resets the pair and does not exchange.
+        if let Some(&(epoch, round)) = self.last_flow.get(&from) {
+            if epoch != report.epoch {
+                self.last_flow.insert(from, (report.epoch, report.round));
+                return;
+            }
+            if peer_demand::round_is_newer(round, report.round) {
+                return;
+            }
+        }
+        self.last_flow.insert(from, (report.epoch, report.round));
+        let mut seen = HashSet::new();
+        for key in &report.keys {
+            if !key.estimate.is_finite() || !key.flow.is_finite() {
+                continue;
+            }
+            seen.insert(key.key_hash);
+            if self.flows.estimate(key.key_hash) == 0.0
+                && self
+                    .limiter
+                    .hot_demand()
+                    .iter()
+                    .all(|(k, ..)| *k != key.key_hash)
+            {
+                self.flows.set_local(key.key_hash, 0.0);
+            }
+            self.flows.exchange(
+                key.key_hash,
+                from.get(),
+                f64::from(key.flow),
+                f64::from(key.estimate),
+            );
+        }
+        // A peer with no report for a key we hold hot has cooled it: its
+        // demand there is 0, and the average must hear that.
+        for (key, ..) in self.limiter.hot_demand() {
+            if !seen.contains(&key) {
+                self.flows.exchange(key, from.get(), 0.0, 0.0);
+            }
+        }
+        self.flow_gen = self.flow_gen.wrapping_add(1);
     }
 
     fn apply_peer_demand(&mut self, from: PeerId, report: &DemandReport, now: Nanos) {
@@ -1638,7 +1855,30 @@ impl Node {
             self.mismatched_salt += 1;
             return;
         }
+        let before = self.peer_demand.snapshot_id(from);
         self.peer_demand.apply(from, report, now);
+        if let (Some((epoch, _)), Some((now_epoch, _))) =
+            (before, self.peer_demand.snapshot_id(from))
+            && epoch != now_epoch
+        {
+            // A restart invalidates that peer's flows only. Resetting the
+            // whole table throws away a mixed estimate, and a replay that
+            // briefly looks like a restart would do the same.
+            self.flows.drop_peer(from.get());
+            self.flow_gen = self.flow_gen.wrapping_add(1);
+        }
+        for key in &report.keys {
+            if key.primary {
+                let own = self
+                    .limiter
+                    .hot_demand()
+                    .into_iter()
+                    .find(|(k, ..)| *k == key.key_hash)
+                    .map(|(_, rate, _)| rate)
+                    .unwrap_or(0.0);
+                self.flows.set_local(key.key_hash, own);
+            }
+        }
     }
 
     fn send(&mut self, peer: PeerId, message: &Message) {
@@ -1657,20 +1897,12 @@ impl Node {
     }
 }
 
-// This node's demand for `key` in its last report made at or before `at`,
-// if the key was in it.
-fn reported_demand(
-    reported: &VecDeque<(Nanos, Vec<KeyDemand>)>,
-    key: u64,
-    at: Nanos,
-) -> Option<f64> {
-    let (_, keys) = reported.iter().rev().find(|&&(made, _)| made <= at)?;
-    keys.iter()
-        .find(|entry| entry.key_hash == key)
-        .map(|entry| entry.demand as f64)
+// How long HoldDown holds; nothing for the other policies.
+fn aggregation_rounds(cluster_size: usize) -> u64 {
+    let log = usize::BITS - cluster_size.max(1).leading_zeros();
+    (3 * u64::from(log)).max(8)
 }
 
-// How long HoldDown holds; nothing for the other policies.
 fn hold_of(policy: PartitionPolicy) -> Nanos {
     match policy {
         PartitionPolicy::HoldDown(hold) => hold,
@@ -2267,7 +2499,8 @@ mod tests {
                 round: 1,
                 keys: vec![KeyDemand {
                     key_hash: KEY,
-                    demand: 10_000.0,
+                    estimate: 10_000.0,
+                    flow: 0.0,
                     primary: true,
                 }],
                 ..Default::default()
@@ -2789,9 +3022,9 @@ mod tests {
         assert_eq!(key.key_hash, KEY);
         assert!(key.primary, "hot by its own demand");
         assert!(
-            (250.0..=500.0).contains(&key.demand),
+            (250.0..=500.0).contains(&key.estimate),
             "the EWMA of 500 attempts a second, a second in: {}",
-            key.demand
+            key.estimate
         );
     }
 
@@ -2853,7 +3086,8 @@ mod tests {
                 round,
                 keys: vec![KeyDemand {
                     key_hash: KEY,
-                    demand: 75.0,
+                    estimate: 75.0,
+                    flow: 0.0,
                     primary: true,
                 }],
                 ..Default::default()
@@ -3012,7 +3246,7 @@ mod tests {
             if let Some(demand) = demand {
                 let mut report = reporting(1, k as u32);
                 if let Message::Ping { demand: d, .. } = &mut report {
-                    d[0].keys[0].demand = demand;
+                    d[0].keys[0].estimate = demand;
                 }
                 deliver(n, 1, report, k * PERIOD);
             }
@@ -3054,13 +3288,15 @@ mod tests {
             "the peer may not know yet"
         );
 
-        // Heard since in round 2; the higher share is the median only
-        // after SHARE_HISTORY / 2 further rounds.
-        let up = 2 + RISE_DELAY_ROUNDS as u64;
+        // Mixed after aggregation_rounds(2) = 8, then the median rises.
+        let up = 1 + aggregation_rounds(2) + RISE_DELAY_ROUNDS as u64;
         rounds_with_peer(&mut n, 2, up - 1, Some(100.0));
         assert_eq!(rate_of(&mut n, (up - 1) * PERIOD + 1), 50.0, "not yet");
-        rounds_with_peer(&mut n, up, up, Some(100.0));
-        assert!(rate_of(&mut n, up * PERIOD + 1) > 100.0, "heard since");
+        rounds_with_peer(&mut n, up, up + RISE_DELAY_ROUNDS as u64, Some(100.0));
+        assert!(
+            rate_of(&mut n, (up + RISE_DELAY_ROUNDS as u64) * PERIOD + 1) > 100.0,
+            "mixed since"
+        );
     }
 
     #[test]
@@ -3649,7 +3885,8 @@ mod tests {
             round: 3,
             keys: vec![KeyDemand {
                 key_hash: KEY,
-                demand: 75.0,
+                estimate: 75.0,
+                flow: 0.0,
                 primary: true,
             }],
             ..Default::default()
@@ -4253,7 +4490,8 @@ mod tests {
             round: 1,
             keys: vec![KeyDemand {
                 key_hash: KEY,
-                demand: 500.0,
+                estimate: 500.0,
+                flow: 0.0,
                 primary: true,
             }],
             ..Default::default()
@@ -4286,7 +4524,8 @@ mod tests {
             round: 1,
             keys: vec![KeyDemand {
                 key_hash: KEY,
-                demand: 300.0,
+                estimate: 300.0,
+                flow: 0.0,
                 primary: true,
             }],
             ..Default::default()

@@ -470,7 +470,7 @@ pub const BETWEEN_COLD: [u32; NODES] = [60; NODES];
 /// the shadow lines, then the table of limits per minute.
 pub fn report() -> String {
     format!(
-        "{}\n{}{}{}\n{}",
+        "{}\n{}{}{}\n{}{}",
         markdown(&rows()),
         shadow_markdown("skewed demand over both, 1200 + 4 × 150", &shadow(SKEWED)),
         shadow_markdown(
@@ -482,7 +482,55 @@ pub fn report() -> String {
             &shadow(BETWEEN_COLD)
         ),
         per_minute_markdown(&[per_minute(10), per_minute(40)]),
+        scale_markdown(&[scale(20), scale(40), scale(50)]),
     )
+}
+
+/// Skewed demand on `nodes` nodes: 1200 a second on node 0, 150 on each
+/// other, R = 1000. The settle time is from the start of the run.
+pub fn scale(nodes: usize) -> Row {
+    let run = 40 * ONE_SEC;
+    let mut s = Sim::new(nodes, defaults(), PerfectLink::new(ONE_MS));
+    s.remove_invariant("admission-window");
+    s.schedule_request_stream(0, KEY, 1200, 0, run);
+    for node in 1..nodes {
+        s.schedule_request_stream(node, KEY, 150, 0, run);
+    }
+    s.run_until(run);
+    let all: Vec<NodeIndex> = (0..nodes).collect();
+    row(
+        match nodes {
+            20 => "Skewed demand, 20 nodes",
+            40 => "Skewed demand, 40 nodes",
+            _ => "Skewed demand, 50 nodes",
+        },
+        "R",
+        &s,
+        Measure {
+            event: 0,
+            steady: (20 * ONE_SEC, run),
+            nodes: all,
+        },
+    )
+}
+
+/// The scale rows as the guide's table.
+pub fn scale_markdown(rows: &[Row]) -> String {
+    let mut out = String::from(
+        "\n| Scale, skewed R = 1000 a second | Design bound | Admitted, steady | Peak second | Seconds over 1.01 R | Settles in |\n\
+         |---|---|---|---|---|---|\n",
+    );
+    for r in rows {
+        let settled = match r.settled_after {
+            Some(t) => format!("{} s", t / ONE_SEC),
+            None => "—".to_string(),
+        };
+        out.push_str(&format!(
+            "| {} | {} | {:.2} R | {:.2} R | {} | {} |\n",
+            r.scenario, r.expected, r.admitted, r.peak, r.seconds_over, settled
+        ));
+    }
+    out
 }
 
 /// A shadow line as the guide's.

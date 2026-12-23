@@ -181,10 +181,10 @@ fn skipping_a_rotation_step_splits_the_cluster() {
     }
 }
 
-// Twelve updates, the most one message carries: real members declared dead
+// The most updates one message carries: real members declared dead
 // at an incarnation they never reached, invented ones declared alive.
 fn forgery(seq: u32) -> Vec<u8> {
-    let updates = (0..12u64)
+    let updates = (0..rateguard_proto::MAX_UPDATES as u64)
         .map(|i| {
             if i < NODES as u64 {
                 Update {
@@ -269,5 +269,5 @@ fn the_same_forgery_bites_a_cluster_without_signing() {
     let mut s = cluster();
     s.schedule_message(5 * ONE_SEC, 1, 0, forgery(1));
     s.run_until(5 * ONE_SEC + 10 * ONE_MS);
-    assert_eq!(s.node(0).members().status(peer_of(2)), Some(Status::Dead));
+    assert_eq!(s.node(0).members().status(peer_of(1)), Some(Status::Dead));
 }

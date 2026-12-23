@@ -410,7 +410,8 @@ mod tests {
                 keys: vec![
                     KeyDemand {
                         key_hash: u64::MAX,
-                        demand: f32::MAX,
+                        estimate: f32::MAX,
+                        flow: f32::MAX,
                         primary: true,
                     };
                     MAX_DEMAND_KEYS
@@ -419,7 +420,7 @@ mod tests {
             }],
         };
         let bytes = encode(&message).unwrap();
-        assert_eq!(bytes.len(), 1307);
+        assert!(bytes.len() <= MAX_DATAGRAM, "{} bytes", bytes.len());
         assert!(bytes.len() + FRAME_OVERHEAD <= MAX_DATAGRAM);
         let auth = auth(GossipAuth::Required, &[&A]);
         let frame = auth.seal(&bytes);

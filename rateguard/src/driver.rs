@@ -1141,7 +1141,8 @@ mod tests {
                 round: 1,
                 keys: vec![KeyDemand {
                     key_hash: 42,
-                    demand: 300.0,
+                    estimate: 300.0,
+                    flow: 0.0,
                     primary: true,
                 }],
                 ..Default::default()

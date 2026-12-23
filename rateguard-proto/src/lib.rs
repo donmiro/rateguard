@@ -1,10 +1,11 @@
 //! The rateguard wire format: SWIM messages, encoded with `postcard`.
 //!
 //! Every message fits one UDP datagram of [`MAX_DATAGRAM`] bytes. The
-//! membership part is capped at [`MAX_UPDATES`] updates, under 460 bytes in
-//! the worst case, IPv6 addresses included; the rest is left to the demand
-//! of the allocation layer, capped at [`MAX_REPORTS`] report of at most
-//! [`MAX_DEMAND_KEYS`] keys.
+//! membership part is capped at [`MAX_UPDATES`] updates; the rest is left
+//! to the allocation layer, capped at [`MAX_REPORTS`] report of at most
+//! [`MAX_DEMAND_KEYS`] keys. Each key carries a flow-updating estimate and
+//! the flow toward the recipient, so 64 hot keys still fit only with fewer
+//! membership records than the twelve of 0.7.
 //!
 //! With the `auth` feature, a message may travel signed, in a frame of 18
 //! bytes more: see the `auth` module. Framing is separate from encoding, so
@@ -27,8 +28,10 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 /// The largest datagram, in bytes: under a typical 1500-byte MTU with room
 /// for IP and UDP headers, so nothing is ever fragmented.
 pub const MAX_DATAGRAM: usize = 1400;
-/// The most membership updates one message may carry.
-pub const MAX_UPDATES: usize = 12;
+/// The most membership updates one message may carry. Six IPv6 records
+/// leave room for a full flow-updating report inside [`MAX_DATAGRAM`],
+/// signed frames included.
+pub const MAX_UPDATES: usize = 6;
 /// The most demand reports one message may carry. Demand is exchanged first
 /// hand (spec §10.8): a message carries the sender's report only. The format
 /// still groups by origin, for aggregation later.
@@ -105,7 +108,8 @@ impl Update {
     }
 }
 
-/// The demand for one key, as one node observed it.
+/// The demand for one key, as one node holds it for a flow-updating exchange
+/// with the recipient of this datagram.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct KeyDemand {
     /// The key, hashed: the string never leaves the node that saw it.
@@ -113,8 +117,12 @@ pub struct KeyDemand {
     /// varint.
     #[serde(with = "postcard::fixint::le")]
     pub key_hash: u64,
-    /// Attempts per second, admitted or not. Finite and non-negative.
-    pub demand: f32,
+    /// This node's estimate of the average demand for the key. Finite.
+    /// The fleet sum the share wants is this times N.
+    pub estimate: f32,
+    /// The flow this node holds toward the recipient. Finite; negative is a
+    /// debt, not a rate.
+    pub flow: f32,
     /// The key is hot at `origin` by its own demand. Only such news makes
     /// the key hot elsewhere; without the flag two nodes would keep it hot
     /// for each other forever.
@@ -244,7 +252,7 @@ pub enum Error {
     TooManyReports(usize),
     /// More than [`MAX_DEMAND_KEYS`] keys over all demand reports.
     TooManyDemandKeys(usize),
-    /// A demand that is negative, infinite or NaN.
+    /// An estimate or a flow that is infinite or NaN.
     InvalidDemand,
     /// Larger than [`MAX_DATAGRAM`] bytes.
     TooLarge(usize),
@@ -263,7 +271,7 @@ impl fmt::Display for Error {
             Error::TooManyDemandKeys(n) => {
                 write!(f, "demand for {n} keys, at most {MAX_DEMAND_KEYS} fit")
             }
-            Error::InvalidDemand => write!(f, "a demand is negative, infinite or NaN"),
+            Error::InvalidDemand => write!(f, "an estimate or a flow is infinite or NaN"),
             Error::TooLarge(n) => write!(f, "{n} bytes, the datagram limit is {MAX_DATAGRAM}"),
             Error::Malformed => write!(f, "not a rateguard message"),
             Error::TrailingBytes(n) => write!(f, "{n} bytes left after the message"),
@@ -310,11 +318,11 @@ fn check_limits(message: &Message) -> Result<(), Error> {
     if keys > MAX_DEMAND_KEYS {
         return Err(Error::TooManyDemandKeys(keys));
     }
-    let is_rate = |d: f32| d.is_finite() && d >= 0.0;
+    let finite = |d: f32| d.is_finite();
     if !reports
         .iter()
         .flat_map(|r| &r.keys)
-        .all(|k| is_rate(k.demand))
+        .all(|k| finite(k.estimate) && finite(k.flow))
     {
         return Err(Error::InvalidDemand);
     }
@@ -338,10 +346,11 @@ mod tests {
         }
     }
 
-    fn key(key_hash: u64, demand: f32) -> KeyDemand {
+    fn key(key_hash: u64, estimate: f32) -> KeyDemand {
         KeyDemand {
             key_hash,
-            demand,
+            estimate,
+            flow: 0.0,
             primary: true,
         }
     }
@@ -364,7 +373,15 @@ mod tests {
                 origin: u64::MAX,
                 epoch: u32::MAX,
                 round: u32::MAX,
-                keys: vec![key(u64::MAX, f32::MAX); per_report],
+                keys: vec![
+                    KeyDemand {
+                        key_hash: u64::MAX,
+                        estimate: f32::MAX,
+                        flow: f32::MAX,
+                        primary: true,
+                    };
+                    per_report
+                ],
                 salt_fp: u32::MAX,
             })
             .collect()
@@ -452,8 +469,8 @@ mod tests {
             demand: Vec::new(),
         };
         let len = encode(&message).unwrap().len();
-        // Twelve IPv6 records leave room for a full report.
-        assert!(len <= 460, "{len} bytes");
+        // Six IPv6 records leave room for a full report.
+        assert!(len <= 250, "{len} bytes");
     }
 
     #[test]
@@ -479,6 +496,10 @@ mod tests {
         };
         let len = encode(&message).unwrap().len();
         assert!(len <= MAX_DATAGRAM, "{len} bytes");
+        assert!(
+            len + 18 <= MAX_DATAGRAM,
+            "signed frame {len}+18 exceeds {MAX_DATAGRAM}"
+        );
     }
 
     #[test]
@@ -496,8 +517,8 @@ mod tests {
                 - encode(&ping_with_demand(vec![report(Vec::new())]))
                     .unwrap()
                     .len(),
-            8 + 4 + 1,
-            "key_hash, demand and primary"
+            8 + 4 + 4 + 1,
+            "key_hash, estimate, flow and primary"
         );
     }
 
@@ -524,16 +545,24 @@ mod tests {
     }
 
     #[test]
-    fn a_demand_that_is_not_a_rate_is_refused_both_ways() {
-        // One NaN or infinity in a sum of demands poisons every share
-        // computed from it, so it is stopped at the wire.
-        for bad in [f32::NAN, f32::INFINITY, -1.0] {
+    fn a_demand_that_is_not_finite_is_refused_both_ways() {
+        // One NaN or infinity in an estimate poisons every share computed
+        // from it, so it is stopped at the wire. A negative estimate or
+        // flow is finite: flow updating treats a negative flow as a debt.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
             let message = ping_with_demand(vec![report(vec![key(1, 1.0), key(2, bad)])]);
             assert_eq!(encode(&message), Err(Error::InvalidDemand), "{bad}");
 
             let smuggled = postcard::to_allocvec(&message).unwrap();
             assert_eq!(decode(&smuggled), Err(Error::InvalidDemand), "{bad}");
         }
+        let negative = ping_with_demand(vec![report(vec![KeyDemand {
+            key_hash: 2,
+            estimate: -1.0,
+            flow: -3.0,
+            primary: false,
+        }])]);
+        assert!(encode(&negative).is_ok());
     }
 
     #[test]
@@ -687,13 +716,18 @@ mod tests {
         }
 
         fn report() -> impl Strategy<Value = DemandReport> {
-            let key = (any::<u64>(), 0.0..=f32::MAX, any::<bool>()).prop_map(
-                |(key_hash, demand, primary)| KeyDemand {
+            let key = (
+                any::<u64>(),
+                0.0..=f32::MAX,
+                -f32::MAX..=f32::MAX,
+                any::<bool>(),
+            )
+                .prop_map(|(key_hash, estimate, flow, primary)| KeyDemand {
                     key_hash,
-                    demand,
+                    estimate,
+                    flow,
                     primary,
-                },
-            );
+                });
             let keys = prop::collection::vec(key, 0..=MAX_DEMAND_KEYS / MAX_REPORTS);
             (any::<u64>(), any::<u32>(), any::<u32>(), keys).prop_map(
                 |(origin, epoch, round, keys)| DemandReport {

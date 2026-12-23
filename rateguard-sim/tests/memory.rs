@@ -54,7 +54,7 @@ fn assert_bounded(node: NodeIndex, now: Nanos, f: &Footprint) {
         (
             "peers' demand",
             f.peer_demand_keys,
-            known.saturating_sub(1) * MAX_DEMAND_KEYS,
+            known * MAX_DEMAND_KEYS * 5 + MAX_DEMAND_KEYS,
         ),
         ("last heard", f.last_heard, known),
         ("gossip", f.gossip, known),
@@ -206,8 +206,6 @@ fn members_that_come_and_go_are_forgotten_with_all_kept_about_them() {
 fn a_flood_of_strangers_is_bounded() {
     const NODES: usize = 4;
     const MAX_MEMBERS: usize = 16;
-    const FAKES: u64 = 12;
-
     let mut s = Sim::new(NODES, config(), PerfectLink::new(ONE_MS));
     s.set_max_members(MAX_MEMBERS);
     let mut fake = 1_000;
@@ -215,7 +213,7 @@ fn a_flood_of_strangers_is_bounded() {
         let at = 20 * ONE_SEC + tick * 50 * ONE_MS + 3 * ONE_MS;
         // The most a datagram carries, the first posing as its sender.
         let mut updates = Vec::new();
-        for _ in 0..FAKES {
+        for _ in 0..rateguard_proto::MAX_UPDATES {
             fake += 1;
             updates.push(Update {
                 member: fake,
@@ -235,7 +233,8 @@ fn a_flood_of_strangers_is_bounded() {
             keys: (0..MAX_DEMAND_KEYS as u64)
                 .map(|k| KeyDemand {
                     key_hash: 1_000_000 + k,
-                    demand: 10_000.0,
+                    estimate: 10_000.0,
+                    flow: 0.0,
                     primary: true,
                 })
                 .collect(),

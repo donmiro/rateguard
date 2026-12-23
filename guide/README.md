@@ -16,6 +16,8 @@ The [README](../README.md) gets one guard running. This is the rest.
   and rotating secrets, and what is not protected.
 - [Without the network](without-the-network.md): `rateguard-core`, the
   protocol with no I/O, for your own sockets and timers.
+- [Operations](operations.md): learning at scale, `max_members`, signing,
+  salt, and what to alert on.
 - [FAQ](faq.md).
 
 For services in other languages, the

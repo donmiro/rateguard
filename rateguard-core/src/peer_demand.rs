@@ -28,8 +28,8 @@
 //! four times that for the contested ones: a peer that leaves the cluster
 //! is forgotten, and so is all it said once [`stale_after_rounds`] passed.
 
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use rateguard_proto::{DemandReport, MAX_DEMAND_KEYS};
 
@@ -226,7 +226,7 @@ impl PeerDemand {
         let keys: HashMap<u64, (f32, bool)> = report
             .keys
             .iter()
-            .map(|key| (key.key_hash, (key.demand, key.primary)))
+            .map(|key| (key.key_hash, (key.estimate, key.primary)))
             .collect();
         let peer = self.peers.entry(from).or_default();
         let mut past_epochs = Vec::new();
@@ -309,6 +309,14 @@ impl PeerDemand {
         });
     }
 
+    /// The epoch and round of the snapshot taken from `peer`, if any.
+    pub fn snapshot_id(&self, peer: PeerId) -> Option<(u32, u32)> {
+        self.peers
+            .get(&peer)
+            .and_then(|peer| peer.snapshot.as_ref())
+            .map(|snapshot| (snapshot.epoch, snapshot.round))
+    }
+
     /// The most `peer` said about `key` within the stale window, if
     /// anything.
     pub fn get(&self, peer: PeerId, key: u64) -> Option<Heard> {
@@ -323,6 +331,18 @@ impl PeerDemand {
             .filter_map(|peer| peer.heard(key))
             .map(|heard| heard.demand as f64)
             .sum()
+    }
+
+    /// Every key any peer still reports.
+    pub fn keys(&self) -> HashSet<u64> {
+        let mut keys = HashSet::new();
+        for peer in self.peers.values() {
+            if let Some(snapshot) = &peer.snapshot {
+                keys.extend(snapshot.keys.keys().copied());
+            }
+            keys.extend(peer.contested.keys().copied());
+        }
+        keys
     }
 
     /// Whether some peer holds `key` hot by its own demand, in any report
@@ -366,7 +386,8 @@ mod tests {
                 .iter()
                 .map(|&(key_hash, demand)| KeyDemand {
                     key_hash,
-                    demand,
+                    estimate: demand,
+                    flow: 0.0,
                     primary: true,
                 })
                 .collect(),

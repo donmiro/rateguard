@@ -2,9 +2,9 @@
 
 [`rateguard`](https://crates.io/crates/rateguard) for services in any
 language: one global rate limit across a fleet, enforced locally, over a
-small HTTP API on loopback. Run one next to every instance of your service;
-the sidecars find each other and share the limit, as `rateguard` does in a
-Rust process.
+small HTTP API on loopback, with no Redis. Run one next to every instance
+of your service; the sidecars find each other and share the limit, as
+`rateguard` does in a Rust process.
 
 ```sh
 cargo install rateguard-sidecar   # or: docker pull ghcr.io/donmiro/rateguard-sidecar:0.11
@@ -279,7 +279,7 @@ The image, for amd64 and arm64, is published with every release:
 docker pull ghcr.io/donmiro/rateguard-sidecar:0.11
 ```
 
-Tags are the version (`0.11.0`), the minor version (`0.11`, the latest
+Tags are the version (`0.11.1`), the minor version (`0.11`, the latest
 patch) and `latest`. To build it yourself, from the repository root:
 
 ```sh

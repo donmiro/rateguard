@@ -1,5 +1,6 @@
 //! Distributed rate limiting for Rust services: one global limit across a
-//! fleet, no datastore, no network call on the request path.
+//! fleet, no Redis, no network call on the request path. For axum and any
+//! `tower` stack, enable the `tower` feature.
 //!
 //! Every instance of the service runs a [`Guard`]. The nodes find each other
 //! over UDP and agree, every 200 ms, on how the limit is shared out; each

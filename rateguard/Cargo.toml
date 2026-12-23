@@ -1,13 +1,13 @@
 [package]
 name = "rateguard"
-description = "Distributed rate limiting without a datastore: one global limit, enforced locally"
+description = "Distributed rate limiting without Redis: one global GCRA limit for a fleet, enforced locally"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 readme = "../README.md"
-keywords = ["rate-limit", "rate-limiter", "distributed", "gossip", "tokio"]
+keywords = ["rate-limit", "rate-limiter", "distributed", "gcra", "axum"]
 categories = ["network-programming", "web-programming", "concurrency"]
 
 [dependencies]

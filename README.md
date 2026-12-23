@@ -10,7 +10,8 @@
 
 **Distributed rate limiting for Rust services — one global limit across your
 whole fleet, with no Redis, no central service, and no network call on the
-request path.**
+request path.** Use it with axum or any `tower` stack when the counter would
+otherwise live in Redis.
 
 ```rust
 use rateguard::Guard;

@@ -130,16 +130,16 @@ and CI fails if it falls out of date.
 | Skewed, 30% packet loss | R | 1.00 R | 1.00 R | 0 | 3 s |
 | Skewed, 20% duplicated, half delayed up to 6 periods | R | 1.00 R | 1.00 R | 0 | 3 s |
 | 3/2 split, Optimistic | up to k × R = 2 R | 1.80 R | 1.80 R | 34 | 7 s |
-| 3/2 split, HoldDown(10 s) | ≈ R for 10 s, then up to 2 R | 1.80 R | 1.82 R | 25 | 17 s |
+| 3/2 split, HoldDown(10 s) | ≈ R for 10 s, then up to 2 R | 1.80 R | 1.80 R | 25 | 17 s |
 | 3/2 split, HoldDown(60 s), longer than the split | ≈ R | 1.00 R | 1.01 R | 1 | 0 s |
 | 3/2 split, Quorum | R + the minority's floors = 1.02 R | 1.02 R | 1.02 R | 33 | 7 s |
 | One-way link, 0 → 1 lost | R | 1.00 R | 1.00 R | 0 | 0 s |
 | GC pause, 5 s on node 4 (the other four) | their shares unchanged | 0.80 R | 0.81 R | 0 | 8 s |
-| Rolling restart, one node every 8 s | ≤ R, no second without service | 1.00 R | 1.02 R | 2 | 1 s |
+| Rolling restart, one node every 8 s | ≤ R, no second without service | 1.00 R | 1.01 R | 0 | 3 s |
 | Node 4 crashes for good (the other four) | R once the suspicion and the hold are over | 1.00 R | 1.00 R | 0 | 17 s |
 | Node 4 leaves for good (the other four) | R at once | 1.00 R | 1.00 R | 0 | 1 s |
 | Traffic jumps 100×, cold to hot | R | 1.00 R | 1.01 R | 1 | 3 s |
-| A node joins 10 s late | R | 1.00 R | 1.02 R | 5 | 3 s |
+| A node joins 10 s late | R | 1.00 R | 1.02 R | 4 | 3 s |
 | Limit lowered to R/2, one node a second | ≤ R in passing, R/2 after | 0.50 R | 1.01 R | 0 | 4 s |
 | Limit raised from R/2 to R, one node a second | ≤ R, then R | 1.00 R | 1.00 R | 0 | 4 s |
 
@@ -150,13 +150,13 @@ and CI fails if it falls out of date.
 | R = 600 a minute, skewed | Bound, R + burst + 2·(N − 1) | Admitted, steady | Peak minute | Minutes over 1.01 R |
 |---|---|---|---|---|
 | 10 nodes | 1.08 R | 0.97 R | 0.98 R | 0 |
-| 40 nodes | 1.18 R | 0.93 R | 0.98 R | 0 |
+| 40 nodes | 1.18 R | 0.93 R | 0.97 R | 0 |
 
 | Scale, skewed R = 1000 a second | Design bound | Admitted, steady | Peak second | Seconds over 1.01 R | Settles in |
 |---|---|---|---|---|---|
 | Skewed demand, 20 nodes | R | 1.00 R | 1.00 R | 0 | 4 s |
-| Skewed demand, 40 nodes | R | 1.00 R | 1.01 R | 0 | 5 s |
-| Skewed demand, 50 nodes | R | 1.00 R | 1.01 R | 2 | 5 s |
+| Skewed demand, 40 nodes | R | 1.00 R | 1.00 R | 0 | 5 s |
+| Skewed demand, 50 nodes | R | 1.00 R | 1.01 R | 0 | 5 s |
 <!-- accuracy: end -->
 
 *Admitted, steady* is the rate once the scenario has settled, over a window
